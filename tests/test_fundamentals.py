@@ -1,0 +1,55 @@
+import pandas as pd
+
+from canslim.data.edgar import quarterly_series
+from canslim.screen.fundamentals import (consecutive_acceleration, deceleration_warning,
+                                         evaluate_fundamentals, yoy_growth)
+
+
+def _q(values, start="2022-03-31"):
+    idx = pd.date_range(start, periods=len(values), freq="QE")
+    return pd.Series(values, index=idx, dtype=float)
+
+
+def test_yoy_compares_same_quarter_prior_year():
+    s = _q([1.0, 1.0, 1.0, 1.0, 1.5, 1.2, 1.1, 2.0])
+    g = yoy_growth(s)
+    assert round(g.iloc[0], 1) == 50.0 and round(g.iloc[-1], 1) == 100.0
+
+
+def test_negative_base_gives_nan():
+    g = yoy_growth(_q([-0.5, 1, 1, 1, 0.5]))
+    assert g.isna().iloc[0]
+
+
+def test_acceleration_and_deceleration():
+    assert consecutive_acceleration(pd.Series([10, 20, 30, 45])) == 3
+    assert deceleration_warning(pd.Series([100, 30, 25]))      # 100 -> 30 -> 25: -2/3
+    assert not deceleration_warning(pd.Series([100, 80, 70]))
+
+
+def test_evaluate_pass_and_fail():
+    eps_q = _q([0.5, 0.55, 0.6, 0.65, 0.7, 0.8, 0.9, 1.0])     # letztes Q +54 %
+    rev_q = _q([10, 11, 12, 13, 13, 14.5, 16, 18])            # +38 %
+    eps_y = pd.Series([1.0, 1.3, 1.7, 2.2], index=pd.date_range("2020-12-31", periods=4, freq="YE"))
+    r = evaluate_fundamentals(eps_q, rev_q, eps_y, net_income_ttm=30, equity=100)
+    assert r.checks["C-02"] and r.checks["C-07"] and r.checks["A-01"] and r.checks["A-02"] and r.checks["A-05"]
+    r2 = evaluate_fundamentals(eps_q * 0 + 1, rev_q, eps_y, net_income_ttm=5, equity=100)
+    assert r2.checks["C-02"] is False and r2.checks["A-05"] is False
+
+
+def test_point_in_time_hides_unfiled_quarter_and_derives_q4():
+    rows = []
+    def add(start, end, val, filed, days):
+        rows.append({"metric": "eps_diluted", "tag": "t", "prio": 0, "start": pd.Timestamp(start),
+                     "end": pd.Timestamp(end), "days": days, "value": val, "filed": pd.Timestamp(filed),
+                     "form": "10-Q", "fy": None, "fp": None})
+    add("2023-01-01", "2023-03-31", 1.0, "2023-05-05", 89)
+    add("2023-04-01", "2023-06-30", 1.0, "2023-08-05", 90)
+    add("2023-07-01", "2023-09-30", 1.0, "2023-11-05", 91)
+    add("2023-01-01", "2023-12-31", 5.0, "2024-02-20", 364)
+    f = pd.DataFrame(rows)
+    before = quarterly_series(f, "eps_diluted", pd.Timestamp("2024-01-15"))
+    after = quarterly_series(f, "eps_diluted", pd.Timestamp("2024-03-01"))
+    assert pd.Timestamp("2023-12-31") not in before.index          # Q4 noch nicht bekannt
+    assert after.loc[pd.Timestamp("2023-12-31"), "value"] == 2.0     # 5 - 3
+    assert bool(after.loc[pd.Timestamp("2023-12-31"), "derived"])

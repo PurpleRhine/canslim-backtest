@@ -1,0 +1,222 @@
+# CAN SLIM Parameter – Quelle: docs/CANSLIM_Regelwerk.md (O'Neil, 4. Aufl.)
+canslim_params:
+  universe:
+    min_price_nasdaq: 15          # USD  [S.424 R1]
+    min_price_nyse: 20            # USD  [S.424 R1; IMG_0579]
+    max_price: 300                # USD  [S.424 R1]  (kein hartes Limit, Richtwert)
+    avoid_price_below: 10         # "junk pile" [S.424; S.305]
+    author_personal_min_price: 15 # [S.299]
+    typical_breakout_price_range: [30, 100]  # Mehrheit der Modell-Gewinner [IMG_0579; S.299: 30–50]
+    min_avg_daily_volume_shares: "several hundred thousand"  # ⚠ VAGE [S.425 R10]
+    ipo_age_preferred_years: [1, 10]          # [S.294; S.425 R19 bis 15 J.]
+
+  C_current_quarter:
+    eps_yoy_min_pct: 18              # absolutes Minimum [S.156]
+    eps_yoy_min_pct_alt: 20          # [S.156; S.233]
+    eps_yoy_preferred_min_pct: 25    # viele Profis [S.156; S.424 R3: 25–30]
+    eps_yoy_bull_market_range_pct: [40, 500]   # [S.424 R3]
+    eps_yoy_best_range_pct: [100, 500]         # [S.160]
+    compare_to: "same_quarter_prior_year"      # NIE Vorquartal [S.155]
+    exclude_nonrecurring_gains: true           # [S.156]
+    quarters_to_check_strong: [2, 3]           # letzte 2–3 Quartale [S.424 R3]
+    sales_yoy_min_pct: 25                      # ODER Beschleunigung 3 Q in Folge [S.158; S.424 R4]
+    sales_accel_quarters: 3
+    acceleration_lookback_quarters: 10         # Beschleunigung irgendwann in letzten 10 Q [S.157]
+    deceleration_warning:
+      consecutive_quarters: 2
+      drop_fraction_of_prior_rate: 0.667       # Rückgang um 2/3 der vorherigen Rate [S.159; S.270]
+    after_tax_margin: "improving and near peak" # [S.424 R6]
+    group_confirmation_min_other_stocks: 1     # [S.159]
+
+  A_annual:
+    eps_growth_each_year_min_pct: 25           # jedes der letzten 3 Jahre [S.424 R2]
+    years_required: 3                          # (teilweise 5) [S.161]
+    next_year_consensus_min_pct: 25            # [S.424 R2]
+    median_growth_of_winners_pct: 36           # Referenz, kein Filter [S.161]
+    allow_one_down_year_in_5: true             # wenn Folgejahr neues Hoch [S.162]
+    roe_min_pct: 17                            # [S.162; S.424 R5]
+    roe_preferred_range_pct: [25, 50]
+    cash_flow_per_share_above_eps_pct: 20      # optional [S.162; S.424]
+    earnings_stability_good_max: 25            # Skala 1–99, niedriger = stabiler [S.163]
+    earnings_stability_cyclical_above: 30
+    turnaround:
+      annual_eps_growth_min_pct: [5, 10]
+      sharp_recovery_quarters: 2               # 1 reicht bei sehr dramatischem Anstieg [S.164]
+      ttm_eps_at_or_near_new_high: true
+
+  N_new:
+    require_new_product_mgmt_or_industry_change: true   # >95 % der Gewinner [S.171]
+    buy_at_or_near_new_high_after_base: true            # [S.178]
+
+  S_supply_demand:
+    mgmt_ownership_min_pct_large_cap: [1, 3]   # [S.181]
+    buyback_significant_pct: 10                # [S.183]; Ankündigung 5–10 % positiv [S.426 R22]
+    split_preferred: ["2:1", "3:2"]            # große Splits (3:1, 5:1) = Warnung [S.182]
+    debt_to_equity: "low and falling over 2–3 yrs"
+
+  L_leader:
+    rs_rating_min: 80                          # [S.189]
+    rs_rating_bull_market_min: 85              # [S.425 R9]
+    rs_rating_typical_winner_before_move: 87   # Ø [S.189; S.344]
+    rs_rating_sell_below: 70                   # [S.189; S.269]
+    rs_line_downtrend_warning_months: 7        # oder scharf über >=4 Mon. [S.189]
+    rs_line_sharp_decline_months: 4
+    composite_rating_min: 80                   # Startfilter [S.348]; Bull: 90+ [S.233]
+    top_n_in_group: 3                          # beste 2–3 einer Gruppe [S.186]
+    growth_stock_correction_multiple_of_index: [1.5, 2.5]  # normal [S.113; S.190]
+
+  I_institutional:
+    min_institutional_holders: 20              # sinnvolles Minimum [S.193]
+    require_increasing_holders_recent_quarters: true
+    min_top_performing_funds_buying_last_qtr: 1   # 1–2 [S.425 R14]
+    overowned_warning: true                    # zu viele Institutionen = Risiko [S.196]
+
+  M_market:
+    indexes: ["S&P500", "Nasdaq Composite", "DJIA", "NYSE Composite"]
+    distribution_day:
+      index_change_pct_lt: -0.2                # Rückgang MEHR als 0,2 % [S.210]
+      volume_gt_prior_day: true
+      also_count_stall_days: true              # Volumen höher, kaum Fortschritt [S.209; S.213]
+    distribution_sell_threshold:
+      count_range: [4, 6]
+      window_weeks: [4, 5]                     # 5–6 in 4–5 Wo. → Cash [S.202]; 4 in 2–3 Wo. kann reichen [S.210]
+      single_index_sufficient: true            # [S.210]
+    follow_through_day:
+      earliest_rally_day: 4                    # (selten 3) [S.220]
+      strongest_days: [4, 7]
+      volume_gt_prior_day: true                # immer
+      volume_gt_avg_preferred: true            # "in most cases"
+      min_gain_pct: null                       # ⚠ VAGE: "deutlich", nicht "barely 1.5 %"; Bsp. 2,1 % [S.220]
+      day3_exception_each_day_gain_pct: [1.5, 2.0]
+    intermediate_correction_pct: [8, 12]       # [S.199; S.212]; im 1.–2. Bull-Jahr bis 15 [S.224]
+    bear_market_duration_months: [3, 9]        # selten 12–36 [S.122]
+    rally_attempt_fail_signs:
+      low_volume_on_days: [3, 4, 5]
+      retrace_less_than_fraction_of_decline: 0.5
+    fed_rate_hikes_warning_count: 3            # [S.227]
+
+  base_patterns:                  # Details §5
+    min_base_weeks_general: 7     # 7–8 Wochen [S.146; S.304]
+    cup_with_handle:
+      duration_weeks: [7, 65]     # meist 12–26 (3–6 Monate) [S.112]
+      depth_pct: [12, 33]         # bis 40–50 in schweren Bärenmärkten [S.112–113]
+      prior_uptrend_min_pct: 30   # [S.112; IMG_0595]
+      handle_min_weeks: 1         # meist >1–2 [S.116]
+      handle_max_depth_pct: 12    # 8–12 % normal (Bull) [S.116; IMG_0599]
+      handle_in_upper_half: true
+      handle_above_10w_ma: true
+      handle_drifts_down: true    # kein Wedging nach oben
+      pivot: "handle_high + 0.10"  # ⚠ +$0.10 = Konvention, nicht im Buch
+    double_bottom:
+      second_low_undercuts_first: true  # um ca. 1–2 Punkte [S.123]
+      pivot: "middle_peak_of_W (C) or handle_high (E)"
+    flat_base:
+      min_weeks: 5                # 5–6 [S.127]
+      max_depth_pct: 15           # 10–15
+      prior_advance_min_pct: 20
+    square_box:
+      duration_weeks: [4, 7]
+      depth_pct: [10, 15]         # [S.128]
+    high_tight_flag:
+      prior_run_pct: [100, 120]   # in 4–8 Wochen [S.131; IMG_0657]
+      prior_run_weeks: [4, 8]
+      flag_weeks: [3, 5]
+      flag_depth_pct: [10, 25]
+    ascending_base:
+      pullbacks: 3
+      pullback_depth_pct: [10, 20]
+      higher_lows: true
+      duration_weeks: [9, 18]     # Beispiele 11–14 [S.138]
+      buy: "first new high after 3rd pullback"
+    base_on_base: "breakout fails to gain 20–30 % in bear leg; 2nd base right above 1st"  # [S.136]
+    max_index_correction_multiple: 2.5     # tiefer = wide & loose [S.113]
+    late_stage_failure_rate_4th: 0.8       # bis 80 % [S.268]
+
+  entry:
+    breakout_volume_min_pct_above_avg: 40  # 40–50 % [S.117; S.185]; Regel 11: 50 % [S.425]
+    breakout_volume_rule_pct: 50
+    avg_volume_lookback_days: 50           # IBD Volume % Change [S.349]; S.184 nennt 3 Monate
+    max_chase_above_pivot_pct: 5           # kein Kauf/Pyramidisieren >5 % [S.258; S.261]
+    absolute_max_above_pivot_pct: 10       # 5–10 % = zu spät [S.118; S.176]
+    pyramid_first_add_trigger_pct: [2.0, 3.0]   # [S.257; S.259: 2–2,5; S.275: 2–3]
+    pyramid_adds_count: [1, 2]
+    pyramid_add_size: "each smaller than previous"
+    breakout_pullback_to_pivot_frequency: [0.4, 0.6]  # normal [S.73; S.261]
+
+  exit_loss:
+    max_loss_pct: 8                        # 7–8 %, ohne Ausnahme [S.242; S.425 R12]
+    max_loss_pct_low: 7
+    target_avg_loss_pct: [5, 6]
+    early_cut_when_bought_near_pivot_pct: [4, 5]   # [S.261]
+    bear_market_max_loss_pct: 3            # [S.240; S.270]
+    bearish_conditions_max_loss_pct: [3, 4] # [S.243]
+    alt_split_stop: {half_at_pct: 5, rest_at_pct: 10}  # Astrop-Variante [S.242]
+    options_max_loss_pct: [20, 25]         # [S.290]
+    short_max_loss_pct: 8                  # [S.286]
+    breakeven_rule_trigger_gain_pct: 15    # ab ~+15–20 % nie wieder in Verlust laufen lassen [S.271]
+
+  exit_profit:
+    standard_take_profit_pct: [20, 25]     # [S.240; S.258]
+    take_profit_options_pct: [50, 75]      # [S.290]
+    bear_market_take_profit_pct: [10, 15]  # [S.240; S.270]
+    eight_week_rule:
+      trigger_gain_pct: 20
+      trigger_within_weeks: 3              # 1, 2 oder 3 Wochen ab Pivot
+      hold_weeks_from_buy: 8
+    climax_top: see SELL-01..SELL-09
+    pe_expansion_sell_pct: 100             # KGV seit Base-Breakout +100 % [S.250]
+    price_target_pe_multiplier: 2.0        # (1,3 bei Schwab-Bsp. 2,3) [S.167]
+
+  portfolio:
+    max_positions_by_capital_usd:
+      "<=3000": 2
+      "5000-20000": 3
+      "20000-200000": [4, 5]
+      ">1000000": [6, 7]                   # max ~10 [S.275]
+    cash_on_top_signal_min_pct: 25         # [S.208]
+    options_max_portfolio_pct: [10, 15]    # [S.289]; Regel 17: 5–10 [S.425]
+    short_max_portfolio_pct: [10, 15]      # [S.286]
+    futures_max_risk_per_position_pct: 5   # [S.299]
+    margin_only_in: "first 2 years of new bull market, after 1–2 yrs experience"
+    review_frequency: "monthly or quarterly ranking by % change"   # [S.249]
+
+# ---------------------------------------------------------------------------
+# Implementierungsentscheidungen (NICHT aus dem Buch, siehe Regelwerk §12)
+# Diese Werte sind Startpunkte und sollen per Backtest kalibriert werden.
+# ---------------------------------------------------------------------------
+implementation:
+  market:
+    index_symbols: ["SPY", "QQQ", "DIA"]   # ETF-Proxys für S&P 500, Nasdaq, Dow
+    distribution_window_days: 25           # 5 Wochen x 5 Handelstage
+    distribution_sell_count: 5             # >= 5 im Fenster -> "correction"
+    distribution_pressure_count: 4         # >= 4 -> "uptrend_under_pressure"
+    ftd_min_gain_pct: 1.7                  # ⚠ Buch: "deutlich", > ~1.5 %
+    stall_max_gain_pct: 0.2                # Stall Day: Anstieg <= 0.2 % bei höherem Volumen
+    rally_low_lookback_days: 30
+  universe:
+    min_avg_dollar_volume: 5000000         # USD/Tag (Ø 50 Tage)
+    min_avg_volume_shares: 300000
+  technicals:
+    rs_lookback_days: 252
+    rs_weights: [0.4, 0.2, 0.2, 0.2]       # Gewichtung der Quartale (jüngstes zuerst), IBD-ähnlich
+    avg_volume_days: 50
+  bases:
+    lookback_weeks: 65
+    tight_weekly_close_pct: 1.5
+    dry_up_volume_ratio: 0.6
+  ranking:
+    near_pivot_max_pct: 5.0
+    building_base_max_below_pivot_pct: 15.0
+  llm:
+    enabled: false                         # erst einschalten, wenn API-Key gesetzt
+    cheap_model: "claude-haiku-5-5"
+    strong_model: "claude-sonnet-5-5"
+    max_candidates_per_run: 25
+    use_batch_api: true
+  schedule:
+    timezone: "America/New_York"
+    daily_run_time: "17:30"
+    full_screen_days: ["MON", "THU"]
+  trading:
+    mode: "signals_only"                   # signals_only | paper | live
+    risk_per_trade_pct_of_equity: null     # Buch nennt keine %-Größe -> per Positionsanzahl

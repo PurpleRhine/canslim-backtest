@@ -1,0 +1,191 @@
+"""SEC-EDGAR-Client für Fundamentaldaten – point-in-time-fähig.
+
+Quellen (kostenlos, kein API-Key; User-Agent mit Name + E-Mail ist Pflicht, max. ~10 Anfragen/s):
+    https://www.sec.gov/files/company_tickers.json                 Ticker -> CIK
+    https://data.sec.gov/api/xbrl/companyfacts/CIK##########.json  alle XBRL-Werte einer Firma
+    https://data.sec.gov/submissions/CIK##########.json            Stammdaten inkl. SIC-Code
+
+Kernidee für den Backtest: Jeder XBRL-Wert hat ein Feld `filed` (Einreichungsdatum).
+Ein Wert darf zum Stichtag `as_of` nur verwendet werden, wenn `filed <= as_of`.
+
+Bekannte Tücken (siehe Regelwerk §12):
+    * Es gibt kein Q4-Formular -> Q4 = Geschäftsjahr minus (Q1+Q2+Q3), bekannt ab 10-K-Datum.
+    * Firmen nutzen unterschiedliche Tags (z. B. für Umsatz) -> TAG_CANDIDATES.
+    * Einmaleffekte sind NICHT getrennt -> optional Claude-Prüfung für Endkandidaten.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+import pandas as pd
+import requests
+
+from canslim.config import data_dir
+
+TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
+FACTS_URL = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json"
+SUBMISSIONS_URL = "https://data.sec.gov/submissions/CIK{cik:010d}.json"
+
+# Reihenfolge = Priorität. Erster Tag mit Daten gewinnt (pro Periode).
+TAG_CANDIDATES: dict[str, list[tuple[str, str, str]]] = {
+    # metric: [(taxonomy, tag, unit), ...]
+    "eps_diluted": [
+        ("us-gaap", "EarningsPerShareDiluted", "USD/shares"),
+        ("us-gaap", "EarningsPerShareBasicAndDiluted", "USD/shares"),
+        ("us-gaap", "EarningsPerShareBasic", "USD/shares"),
+    ],
+    "revenue": [
+        ("us-gaap", "RevenueFromContractWithCustomerExcludingAssessedTax", "USD"),
+        ("us-gaap", "Revenues", "USD"),
+        ("us-gaap", "SalesRevenueNet", "USD"),
+        ("us-gaap", "RevenueFromContractWithCustomerIncludingAssessedTax", "USD"),
+    ],
+    "net_income": [("us-gaap", "NetIncomeLoss", "USD")],
+    "equity": [
+        ("us-gaap", "StockholdersEquity", "USD"),
+        ("us-gaap", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest", "USD"),
+    ],
+    "long_term_debt": [("us-gaap", "LongTermDebtNoncurrent", "USD"), ("us-gaap", "LongTermDebt", "USD")],
+    "shares_outstanding": [("dei", "EntityCommonStockSharesOutstanding", "shares")],
+    "operating_cash_flow": [("us-gaap", "NetCashProvidedByUsedInOperatingActivities", "USD")],
+}
+
+FLOW_METRICS = {"eps_diluted", "revenue", "net_income", "operating_cash_flow"}  # Zeitraumgrößen
+QUARTER_DAYS = (70, 105)
+YEAR_DAYS = (340, 380)
+
+
+@dataclass
+class EdgarClient:
+    user_agent: str
+    cache_dir: Path | None = None
+    min_interval_s: float = 0.12  # ~8 Anfragen/s
+
+    def __post_init__(self) -> None:
+        if not self.user_agent or "@" not in self.user_agent:
+            raise ValueError("SEC_USER_AGENT muss Name und E-Mail enthalten (SEC-Vorgabe).")
+        self.cache_dir = self.cache_dir or (data_dir() / "edgar")
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        self._last = 0.0
+
+    def _get_json(self, url: str, cache_name: str, max_age_h: float = 24.0) -> dict:
+        f = self.cache_dir / cache_name
+        if f.exists() and (time.time() - f.stat().st_mtime) < max_age_h * 3600:
+            return json.loads(f.read_text())
+        wait = self.min_interval_s - (time.time() - self._last)
+        if wait > 0:
+            time.sleep(wait)
+        r = requests.get(url, headers={"User-Agent": self.user_agent, "Accept-Encoding": "gzip"}, timeout=30)
+        self._last = time.time()
+        r.raise_for_status()
+        f.write_text(r.text)
+        return r.json()
+
+    def ticker_map(self) -> dict[str, int]:
+        raw = self._get_json(TICKERS_URL, "company_tickers.json", max_age_h=24 * 7)
+        return {v["ticker"].upper(): int(v["cik_str"]) for v in raw.values()}
+
+    def company_facts(self, cik: int) -> dict:
+        return self._get_json(FACTS_URL.format(cik=cik), f"facts_{cik}.json")
+
+    def submissions(self, cik: int) -> dict:
+        return self._get_json(SUBMISSIONS_URL.format(cik=cik), f"sub_{cik}.json", max_age_h=24 * 7)
+
+    def sic(self, cik: int) -> tuple[str | None, str | None]:
+        s = self.submissions(cik)
+        return s.get("sic"), s.get("sicDescription")
+
+
+# --------------------------------------------------------------------------- Parsing
+def facts_to_frame(facts: dict) -> pd.DataFrame:
+    """Wandelt companyfacts-JSON in eine flache Tabelle um.
+
+    Spalten: metric, tag, start, end, days, value, filed, form, fy, fp
+    """
+    rows = []
+    all_facts = facts.get("facts", {})
+    for metric, candidates in TAG_CANDIDATES.items():
+        for prio, (tax, tag, unit) in enumerate(candidates):
+            entries = all_facts.get(tax, {}).get(tag, {}).get("units", {}).get(unit, [])
+            for e in entries:
+                start = pd.to_datetime(e.get("start")) if e.get("start") else pd.NaT
+                end = pd.to_datetime(e["end"])
+                rows.append({
+                    "metric": metric, "tag": tag, "prio": prio, "start": start, "end": end,
+                    "days": (end - start).days if pd.notna(start) else None,
+                    "value": float(e["val"]), "filed": pd.to_datetime(e["filed"]),
+                    "form": e.get("form"), "fy": e.get("fy"), "fp": e.get("fp"),
+                })
+    df = pd.DataFrame(rows)
+    if df.empty:
+        return df
+    return df[df["form"].isin(["10-Q", "10-K", "10-Q/A", "10-K/A", "20-F", "40-F"]) | df["form"].isna()]
+
+
+def _known_as_of(df: pd.DataFrame, as_of: pd.Timestamp | None) -> pd.DataFrame:
+    if as_of is not None:
+        df = df[df["filed"] <= as_of]
+    return df
+
+
+def _pick_per_period(df: pd.DataFrame) -> pd.DataFrame:
+    """Pro Periode: bester Tag (prio) und dann der zuletzt eingereichte Wert (Restatements, die bis
+    zum Stichtag bekannt waren). 'known_since' = erstes Einreichungsdatum dieser Periode."""
+    if df.empty:
+        return df
+    first_filed = df.groupby(["start", "end"])["filed"].min().rename("known_since")
+    best_prio = df.groupby(["start", "end"])["prio"].transform("min")
+    df = df[df["prio"] == best_prio].sort_values("filed")
+    df = df.groupby(["start", "end"], as_index=False).last()
+    return df.merge(first_filed, left_on=["start", "end"], right_index=True)
+
+
+def quarterly_series(frame: pd.DataFrame, metric: str, as_of: pd.Timestamp | None = None) -> pd.DataFrame:
+    """Quartalswerte (inkl. abgeleitetem Q4) einer Zeitraumgröße, wie sie zum Stichtag bekannt waren.
+
+    Rückgabe: DataFrame index=end (Quartalsende), Spalten value, known_since, derived(bool)
+    """
+    df = _known_as_of(frame[frame["metric"] == metric], as_of)
+    if df.empty:
+        return pd.DataFrame(columns=["value", "known_since", "derived"])
+    q = _pick_per_period(df[df["days"].between(*QUARTER_DAYS)])
+    y = _pick_per_period(df[df["days"].between(*YEAR_DAYS)])
+    rows = {r.end: {"value": r.value, "known_since": r.known_since, "derived": False} for r in q.itertuples()}
+
+    # Q4 ableiten: Geschäftsjahr minus die drei Quartale, die in dieses Jahr fallen.
+    # Bei EPS ist das eine Näherung (Aktienanzahl schwankt) – als derived markiert.
+    for r in y.itertuples():
+        if r.end in rows:
+            continue
+        inside = [v for e, v in rows.items() if r.start < e < r.end and not v["derived"]]
+        if len(inside) == 3:
+            rows[r.end] = {
+                "value": r.value - sum(v["value"] for v in inside),
+                "known_since": max(r.known_since, *(v["known_since"] for v in inside)),
+                "derived": True,
+            }
+    out = pd.DataFrame.from_dict(rows, orient="index").sort_index()
+    out.index.name = "end"
+    return out
+
+
+def annual_series(frame: pd.DataFrame, metric: str, as_of: pd.Timestamp | None = None) -> pd.DataFrame:
+    df = _known_as_of(frame[frame["metric"] == metric], as_of)
+    y = _pick_per_period(df[df["days"].between(*YEAR_DAYS)])
+    if y.empty:
+        return pd.DataFrame(columns=["value", "known_since"])
+    return y.set_index("end")[["value", "known_since"]].sort_index()
+
+
+def instant_series(frame: pd.DataFrame, metric: str, as_of: pd.Timestamp | None = None) -> pd.DataFrame:
+    """Bestandsgrößen (Eigenkapital, Schulden, Aktienanzahl) – Stichtagswerte."""
+    df = _known_as_of(frame[frame["metric"] == metric], as_of)
+    if df.empty:
+        return pd.DataFrame(columns=["value", "known_since"])
+    df = df.assign(start=df["end"])
+    picked = _pick_per_period(df)
+    return picked.set_index("end")[["value", "known_since"]].sort_index()

@@ -1,0 +1,168 @@
+"""Kursdaten-Provider.
+
+- AlpacaPriceProvider: echte Daten (braucht ALPACA_API_KEY/SECRET, Paket `alpaca-py`).
+- LocalPriceProvider: liest die lokal gespeicherten Parquet-Dateien.
+- SyntheticPriceProvider: Zufallsdaten für Tests und die Demo (keine Keys nötig).
+
+Hinweis Alpaca Basic-Plan (Stand 10/2026): historische Daten ab 2016, die letzten 15 Minuten
+sind gesperrt. Für Läufe nach Börsenschluss irrelevant. Ob die Tagesbalken konsolidiertes
+Volumen (SIP) liefern, beim ersten echten Lauf prüfen (feed="sip").
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from typing import Protocol
+
+import numpy as np
+import pandas as pd
+
+from canslim.data import BAR_COLUMNS
+
+
+class PriceProvider(Protocol):
+    def get_bars(self, symbols: list[str], start: date, end: date) -> dict[str, pd.DataFrame]: ...
+
+    def list_symbols(self) -> list[str]: ...
+
+
+# --------------------------------------------------------------------------- Alpaca
+class AlpacaPriceProvider:
+    """Wrapper um alpaca-py. Ungetestet, solange keine Keys gesetzt sind."""
+
+    def __init__(self, api_key: str, secret_key: str, paper: bool = True, feed: str = "sip"):
+        from alpaca.data.historical import StockHistoricalDataClient
+        from alpaca.trading.client import TradingClient
+
+        self._data = StockHistoricalDataClient(api_key, secret_key)
+        self._trading = TradingClient(api_key, secret_key, paper=paper)
+        self._feed = feed
+
+    def list_symbols(self) -> list[str]:
+        """Aktive, handelbare US-Aktien (NYSE, NASDAQ, AMEX). ETFs werden später per Filter entfernt."""
+        from alpaca.trading.enums import AssetClass, AssetStatus
+        from alpaca.trading.requests import GetAssetsRequest
+
+        assets = self._trading.get_all_assets(
+            GetAssetsRequest(status=AssetStatus.ACTIVE, asset_class=AssetClass.US_EQUITY)
+        )
+        ok_exchanges = {"NYSE", "NASDAQ", "AMEX", "ARCA", "BATS"}
+        return sorted(
+            a.symbol
+            for a in assets
+            if a.tradable and str(getattr(a.exchange, "value", a.exchange)) in ok_exchanges and "." not in a.symbol
+        )
+
+    def get_bars(self, symbols: list[str], start: date, end: date, chunk: int = 200) -> dict[str, pd.DataFrame]:
+        from alpaca.data.enums import Adjustment, DataFeed
+        from alpaca.data.requests import StockBarsRequest
+        from alpaca.data.timeframe import TimeFrame
+
+        out: dict[str, pd.DataFrame] = {}
+        for i in range(0, len(symbols), chunk):
+            req = StockBarsRequest(
+                symbol_or_symbols=symbols[i : i + chunk],
+                timeframe=TimeFrame.Day,
+                start=datetime.combine(start, datetime.min.time()),
+                end=datetime.combine(end, datetime.min.time()),
+                adjustment=Adjustment.ALL,
+                feed=DataFeed.SIP if self._feed == "sip" else DataFeed.IEX,
+            )
+            df = self._data.get_stock_bars(req).df
+            if df.empty:
+                continue
+            for sym, g in df.groupby(level=0):
+                g = g.droplevel(0)
+                g.index = pd.to_datetime(g.index).tz_localize(None).normalize()
+                out[str(sym)] = g[BAR_COLUMNS].astype(float)
+        return out
+
+    def trading_days(self, start: date, end: date) -> list[date]:
+        from alpaca.trading.requests import GetCalendarRequest
+
+        cal = self._trading.get_calendar(GetCalendarRequest(start=start, end=end))
+        return [c.date for c in cal]
+
+
+# --------------------------------------------------------------------------- Lokal
+class LocalPriceProvider:
+    def __init__(self) -> None:
+        from canslim.data import store
+
+        self._store = store
+
+    def list_symbols(self) -> list[str]:
+        return sorted(self._store.load_all_bars().keys())
+
+    def get_bars(self, symbols: list[str], start: date, end: date) -> dict[str, pd.DataFrame]:
+        out = {}
+        for s in symbols:
+            df = self._store.load_bars(s)
+            if df is not None:
+                out[s] = df.loc[pd.Timestamp(start) : pd.Timestamp(end)]
+        return out
+
+
+# --------------------------------------------------------------------------- Synthetisch
+class SyntheticPriceProvider:
+    """Erzeugt reproduzierbare Zufallskurse. Einige Symbole bekommen einen eingebauten
+    Cup-with-Handle mit Breakout am Ende, damit die Pipeline etwas zu finden hat."""
+
+    def __init__(self, n_symbols: int = 60, seed: int = 7, days: int = 600):
+        self.n = n_symbols
+        self.seed = seed
+        self.days = days
+        self.symbols = [f"SYN{i:03d}" for i in range(n_symbols)]
+        self.index_symbols = ["SPY", "QQQ", "DIA"]
+
+    def list_symbols(self) -> list[str]:
+        return list(self.symbols)
+
+    def _make(self, rng: np.random.Generator, idx: pd.DatetimeIndex, drift: float, vol: float,
+              base_price: float, cup: bool) -> pd.DataFrame:
+        n = len(idx)
+        rets = rng.normal(drift, vol, n)
+        close = base_price * np.exp(np.cumsum(rets))
+        if cup:
+            # 30 % Aufwärtstrend, dann Cup (-25 %), Handle (-8 %), Breakout auf Volumen
+            m = n - 140
+            close[:m] = np.linspace(base_price, base_price * 1.0, m) * np.exp(np.cumsum(rng.normal(0, 0.008, m)))
+            pre = np.linspace(close[m - 1], close[m - 1] * 1.45, 40)
+            peak = pre[-1]
+            down = np.linspace(peak, peak * 0.75, 35)
+            up = np.linspace(peak * 0.75, peak * 0.99, 40)
+            handle = np.linspace(peak * 0.99, peak * 0.92, 15)
+            hrec = np.linspace(peak * 0.92, peak * 0.985, 8)
+            brk = np.array([peak * 1.01, peak * 1.025])
+            seg = np.concatenate([pre, down, up, handle, hrec, brk])
+            seg = seg * np.exp(rng.normal(0, 0.004, len(seg)))
+            close = np.concatenate([close[:m], seg])[:n]
+            close = np.pad(close, (0, n - len(close)), mode="edge")
+        high = close * (1 + np.abs(rng.normal(0, 0.008, n)))
+        low = close * (1 - np.abs(rng.normal(0, 0.008, n)))
+        open_ = np.r_[close[0], close[:-1]] * (1 + rng.normal(0, 0.003, n))
+        high = np.maximum.reduce([high, open_, close])
+        low = np.minimum.reduce([low, open_, close])
+        volume = rng.lognormal(np.log(1_500_000), 0.25, n)
+        if cup:
+            volume[-2:] *= 2.5      # Breakout-Volumen
+            volume[-30:-5] *= 0.6   # Dry-up im Handle
+        return pd.DataFrame({"open": open_, "high": high, "low": low, "close": close, "volume": volume}, index=idx)
+
+    def get_bars(self, symbols: list[str] | None = None, start: date | None = None,
+                 end: date | None = None) -> dict[str, pd.DataFrame]:
+        rng = np.random.default_rng(self.seed)
+        idx = pd.bdate_range(end=pd.Timestamp(end or date.today()), periods=self.days)
+        out: dict[str, pd.DataFrame] = {}
+        for s in self.index_symbols:
+            out[s] = self._make(rng, idx, 0.0004, 0.010, 400.0, cup=False)
+        for i, s in enumerate(self.symbols):
+            cup = i % 6 == 0
+            out[s] = self._make(rng, idx, rng.normal(0.0004, 0.0006), rng.uniform(0.012, 0.025),
+                                rng.uniform(15, 120), cup=cup)
+        if symbols is not None:
+            keep = set(symbols) | set(self.index_symbols)
+            out = {k: v for k, v in out.items() if k in keep}
+        if start is not None:
+            out = {k: v.loc[pd.Timestamp(start):] for k, v in out.items()}
+        return out

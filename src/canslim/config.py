@@ -1,0 +1,76 @@
+"""Lädt config/params.yaml und Umgebungsvariablen (.env)."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_PARAMS = PROJECT_ROOT / "config" / "params.yaml"
+
+
+def _load_dotenv() -> None:
+    try:
+        from dotenv import load_dotenv
+    except ImportError:  # python-dotenv ist optional
+        return
+    load_dotenv(PROJECT_ROOT / ".env")
+
+
+@dataclass(frozen=True)
+class Secrets:
+    alpaca_key: str | None
+    alpaca_secret: str | None
+    alpaca_paper: bool
+    sec_user_agent: str | None
+    anthropic_key: str | None
+
+    @property
+    def has_alpaca(self) -> bool:
+        return bool(self.alpaca_key and self.alpaca_secret)
+
+    @property
+    def has_anthropic(self) -> bool:
+        return bool(self.anthropic_key)
+
+
+def load_secrets() -> Secrets:
+    _load_dotenv()
+    return Secrets(
+        alpaca_key=os.getenv("ALPACA_API_KEY") or None,
+        alpaca_secret=os.getenv("ALPACA_SECRET_KEY") or None,
+        alpaca_paper=os.getenv("ALPACA_PAPER", "true").lower() != "false",
+        sec_user_agent=os.getenv("SEC_USER_AGENT") or None,
+        anthropic_key=os.getenv("ANTHROPIC_API_KEY") or None,
+    )
+
+
+def data_dir() -> Path:
+    _load_dotenv()
+    p = Path(os.getenv("CANSLIM_DATA_DIR", PROJECT_ROOT / "data"))
+    if not p.is_absolute():
+        p = PROJECT_ROOT / p
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+@lru_cache(maxsize=4)
+def load_params(path: str | None = None) -> dict[str, Any]:
+    """Gibt das komplette Parameter-Dict zurück: {'canslim_params': ..., 'implementation': ...}."""
+    with open(path or DEFAULT_PARAMS, encoding="utf-8") as f:
+        return yaml.safe_load(f)
+
+
+def P(*keys: str, default: Any = None, path: str | None = None) -> Any:
+    """Kurzer Zugriff, z. B. P('canslim_params', 'exit_loss', 'max_loss_pct')."""
+    node: Any = load_params(path)
+    for k in keys:
+        if not isinstance(node, dict) or k not in node:
+            return default
+        node = node[k]
+    return node

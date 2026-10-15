@@ -1,0 +1,160 @@
+"""Stufe 4 – Base-Erkennung auf Wochenbalken (Regelwerk §5).
+
+Version 0.1 – bewusst einfach und transparent:
+    * Cup with Handle (inkl. Cup ohne Handle), Flat Base
+    * Prüfungen: Prior Uptrend, Dauer, Tiefe, Handle-Lage/-Tiefe, Tightness, Volume Dry-up
+    * Pivot = Hoch des Handles (bzw. Base-Hoch ohne Handle)
+TODO (spätere Versionen): Double Bottom, Square Box, High Tight Flag, Ascending Base,
+Base-on-Base, Stage-Zählung, Abgleich Korrekturtiefe vs. Index (B-08).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+import pandas as pd
+
+from canslim.config import P
+
+
+@dataclass
+class BaseResult:
+    found: bool = False
+    base_type: str | None = None          # cup_with_handle | cup_no_handle | flat_base
+    start: pd.Timestamp | None = None
+    weeks: int | None = None
+    depth_pct: float | None = None
+    peak: float | None = None
+    low: float | None = None
+    pivot: float | None = None
+    handle_weeks: int | None = None
+    handle_depth_pct: float | None = None
+    prior_uptrend_pct: float | None = None
+    tight_weeks: int | None = None
+    dry_up: bool | None = None
+    checks: dict[str, bool | None] = field(default_factory=dict)
+    reasons: list[str] = field(default_factory=list)
+
+    @property
+    def valid(self) -> bool:
+        return self.found and all(v is not False for k, v in self.checks.items() if k.startswith("B-"))
+
+
+def detect_base(weekly: pd.DataFrame) -> BaseResult:
+    """weekly: Wochenbalken bis zum Stichtag (siehe technicals.weekly)."""
+    bp = P("canslim_params", "base_patterns", default={})
+    cwh = bp.get("cup_with_handle", {})
+    flat = bp.get("flat_base", {})
+    impl = P("implementation", "bases", default={})
+    lookback = impl.get("lookback_weeks", 65)
+    res = BaseResult()
+
+    # Struktur nur aus ABGESCHLOSSENEN Wochen bestimmen; die aktuelle Woche ist der mögliche
+    # Breakout und darf das Pivot nicht verschieben.
+    w = weekly.iloc[-lookback - 1 : -1]
+    if len(w) < 10:
+        res.reasons.append("zu wenig Wochen")
+        return res
+
+    # Base-Beginn = höchstes Hoch im Lookback, das mind. 4 Wochen zurückliegt (linke Seite)
+    search = w.iloc[:-3]
+    peak_week = search["high"].idxmax()
+    peak = float(search.loc[peak_week, "high"])
+    after = w.loc[peak_week:]
+    weeks = len(after) - 1
+    low_week = after["low"].idxmin()
+    low = float(after.loc[low_week, "low"])
+    depth = (1 - low / peak) * 100
+    res.start, res.weeks, res.peak, res.low, res.depth_pct = peak_week, weeks, peak, low, round(depth, 1)
+
+    # Prior uptrend (B-01): Anstieg ins Base-Hoch, gemessen vom Tief der 26 Wochen davor
+    before = weekly.loc[:peak_week].iloc[-27:-1]
+    if len(before) >= 8:
+        res.prior_uptrend_pct = round((peak / before["low"].min() - 1) * 100, 1)
+        res.checks["B-01"] = res.prior_uptrend_pct >= cwh.get("prior_uptrend_min_pct", 30)
+    else:
+        res.checks["B-01"] = None
+
+    # Typ bestimmen
+    if depth <= flat.get("max_depth_pct", 15) and weeks >= flat.get("min_weeks", 5):
+        res.base_type = "flat_base"
+        res.pivot = peak
+        res.checks["B-02"] = True
+    else:
+        lo_d, hi_d = cwh.get("depth_pct", [12, 33])
+        min_w, max_w = cwh.get("duration_weeks", [7, 65])
+        res.checks["B-02"] = min_w <= weeks <= max_w
+        res.checks["B-08_depth"] = depth <= max(hi_d, 35) if depth >= lo_d * 0.5 else None
+        right = w.loc[low_week:]
+        if len(right) < 2:
+            res.reasons.append("rechte Seite fehlt noch")
+            return res
+        # Handle: höchstes Hoch der rechten Seite, danach Rücksetzer
+        rh_week = right["high"].idxmax()
+        rh = float(right.loc[rh_week, "high"])
+        handle = w.loc[rh_week:]
+        h_low = float(handle["low"].min()) if len(handle) > 1 else rh
+        h_weeks = len(handle) - 1
+        if h_weeks >= cwh.get("handle_min_weeks", 1):
+            res.base_type = "cup_with_handle"
+            res.pivot = rh
+            res.handle_weeks = h_weeks
+            res.handle_depth_pct = round((1 - h_low / rh) * 100, 1)
+            midpoint = low + (peak - low) / 2
+            res.checks["B-handle_upper_half"] = h_low >= midpoint
+            res.checks["B-handle_depth"] = res.handle_depth_pct <= cwh.get("handle_max_depth_pct", 12)
+            if "sma10w" in w and pd.notna(w["sma10w"].iloc[-1]):
+                res.checks["B-handle_above_10w"] = h_low >= float(w["sma10w"].iloc[-1]) * 0.97
+        else:
+            res.base_type = "cup_no_handle"
+            res.pivot = peak
+            res.reasons.append("kein Handle (höhere Fehlerquote)")
+        # V-Form vermeiden (B-09): rechte Seite zu schnell (< 3 Wochen vom Tief zum Hoch)
+        v_weeks = len(w.loc[low_week:rh_week]) - 1
+        res.checks["B-09_not_v"] = v_weeks >= 3
+
+    # Tightness (B-05): Wochen-Schlusskurse der letzten Wochen nahe beieinander
+    tight_pct = impl.get("tight_weekly_close_pct", 1.5)
+    chg = w["close"].pct_change().abs() * 100
+    tight = 0
+    for x in chg.iloc[::-1]:
+        if x <= tight_pct:
+            tight += 1
+        else:
+            break
+    res.tight_weeks = tight
+
+    # Volume Dry-up (B-06): niedrigste Wochenvolumen der letzten 10 Wochen vs. Base-Durchschnitt
+    base_vol = after["volume"].mean()
+    recent_min = w["volume"].iloc[-10:].min()
+    res.dry_up = bool(recent_min <= base_vol * impl.get("dry_up_volume_ratio", 0.6))
+
+    res.found = res.pivot is not None and res.checks.get("B-02") is not False
+    return res
+
+
+def timing_state(close: float, base: BaseResult) -> tuple[str, float | None]:
+    """Timing-Achse des Rankings: near_pivot | building | extended | broken | no_base."""
+    rk = P("implementation", "ranking", default={})
+    if not base.found or base.pivot is None:
+        return "no_base", None
+    d = (close / base.pivot - 1) * 100
+    if base.low is not None and close < base.low:
+        return "broken", round(d, 1)
+    if 0 <= d <= rk.get("near_pivot_max_pct", 5.0):
+        return "near_pivot", round(d, 1)
+    if d > rk.get("near_pivot_max_pct", 5.0):
+        return "extended", round(d, 1)
+    if d >= -rk.get("building_base_max_below_pivot_pct", 15.0):
+        return "building", round(d, 1)
+    return "deep_in_base", round(d, 1)
+
+
+def breakout_today(day: pd.Series, pivot: float) -> bool:
+    """BUY-02/03/04: Schluss über Pivot, max. 5 % darüber, Volumen >= +40 % über Ø."""
+    ep = P("canslim_params", "entry", default={})
+    if pivot is None or np.isnan(day.get("vol_pct_vs_avg", np.nan)):
+        return False
+    return bool(pivot < day["close"] <= pivot * (1 + ep.get("max_chase_above_pivot_pct", 5) / 100)
+                and day["vol_pct_vs_avg"] >= ep.get("breakout_volume_min_pct_above_avg", 40))

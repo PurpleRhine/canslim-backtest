@@ -1,0 +1,160 @@
+"""M – Marktrichtung: Distribution Days, Rally-Versuche, Follow-Through Days.
+
+Regeln (docs/CANSLIM_Regelwerk.md §3):
+    M-01  Distribution Day: Index -> mehr als 0,2 % im Minus UND Volumen > Vortag
+    M-02  Stall Day: Volumen > Vortag, aber kaum Fortschritt (Impl.: 0 <= Anstieg <= stall_max_gain_pct)
+    M-03  5-6 Distribution Days in 4-5 Wochen -> Correction (Verkaufen, Cash)
+    M-05  Ein Index genügt
+    M-20  Rally Day 1: erster Schluss im Plus nach neuem Korrekturtief
+    M-21  FTD: ab Rally-Tag 4, kräftiger Anstieg, Volumen > Vortag
+    M-23  Tag-3-Ausnahme (nicht implementiert, bewusst konservativ)
+
+Alles ist kausal: der Zustand an Tag t nutzt nur Daten bis einschließlich t.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from enum import Enum
+
+import pandas as pd
+
+from canslim.config import P
+
+
+class MarketState(str, Enum):
+    CONFIRMED_UPTREND = "confirmed_uptrend"
+    UNDER_PRESSURE = "uptrend_under_pressure"
+    CORRECTION = "correction"
+
+
+@dataclass
+class MarketParams:
+    dist_decline_pct: float = 0.2
+    window_days: int = 25
+    sell_count: int = 5
+    pressure_count: int = 4
+    ftd_min_gain_pct: float = 1.7
+    ftd_earliest_day: int = 4
+    stall_max_gain_pct: float = 0.2
+    count_stall_days: bool = True
+
+    @classmethod
+    def from_config(cls) -> "MarketParams":
+        impl = P("implementation", "market", default={}) or {}
+        dd = P("canslim_params", "M_market", "distribution_day", default={}) or {}
+        return cls(
+            dist_decline_pct=abs(dd.get("index_change_pct_lt", -0.2)),
+            window_days=impl.get("distribution_window_days", 25),
+            sell_count=impl.get("distribution_sell_count", 5),
+            pressure_count=impl.get("distribution_pressure_count", 4),
+            ftd_min_gain_pct=impl.get("ftd_min_gain_pct", 1.7),
+            stall_max_gain_pct=impl.get("stall_max_gain_pct", 0.2),
+            count_stall_days=dd.get("also_count_stall_days", True),
+        )
+
+
+def daily_features(index_bars: pd.DataFrame, p: MarketParams) -> pd.DataFrame:
+    df = index_bars[["high", "low", "close", "volume"]].copy()
+    df["pct"] = df["close"].pct_change() * 100
+    df["vol_up"] = df["volume"] > df["volume"].shift(1)
+    df["distribution"] = (df["pct"] < -p.dist_decline_pct) & df["vol_up"]
+    df["stall"] = df["vol_up"] & df["pct"].between(0, p.stall_max_gain_pct)
+    df["dist_or_stall"] = df["distribution"] | (df["stall"] if p.count_stall_days else False)
+    return df
+
+
+@dataclass
+class _RallyTracker:
+    low: float | None = None       # Tief des aktuellen Korrektur-/Rally-Versuchs
+    day: int = 0                   # 0 = kein Rally-Versuch aktiv
+    day1_low: float | None = None
+
+    def update(self, row: pd.Series, prev_close: float) -> None:
+        # Neues Tief unter dem Rally-Tief -> Versuch zurücksetzen
+        if self.low is None or row["low"] < self.low:
+            self.low = row["low"]
+            self.day = 0
+            self.day1_low = None
+        if self.day == 0:
+            if row["close"] > prev_close:
+                self.day = 1
+                self.day1_low = row["low"]
+        else:
+            if self.day1_low is not None and row["low"] < self.day1_low:
+                self.day, self.day1_low = 0, None
+            else:
+                self.day += 1
+
+
+@dataclass
+class MarketTimeline:
+    states: pd.Series                       # Zustand je Tag
+    distribution_counts: pd.DataFrame       # je Index: Distribution Days im Fenster
+    events: list[dict] = field(default_factory=list)
+
+    def state_on(self, ts) -> MarketState:
+        s = self.states.loc[: pd.Timestamp(ts)]
+        return MarketState(s.iloc[-1]) if len(s) else MarketState.CORRECTION
+
+    def summary(self, ts=None) -> dict:
+        ts = pd.Timestamp(ts) if ts is not None else self.states.index[-1]
+        counts = self.distribution_counts.loc[:ts].iloc[-1].to_dict()
+        recent = [e for e in self.events if e["date"] <= ts][-8:]
+        return {"date": ts.date().isoformat(), "state": self.state_on(ts).value,
+                "distribution_days": {k: int(v) for k, v in counts.items()}, "recent_events": recent}
+
+
+def compute_market_timeline(indexes: dict[str, pd.DataFrame], p: MarketParams | None = None,
+                            initial_state: MarketState = MarketState.CONFIRMED_UPTREND) -> MarketTimeline:
+    """Berechnet den Marktzustand Tag für Tag über alle übergebenen Indizes (ETF-Proxys)."""
+    p = p or MarketParams.from_config()
+    feats = {k: daily_features(v, p) for k, v in indexes.items()}
+    dates = sorted(set().union(*[f.index for f in feats.values()]))
+    state = initial_state
+    # Distribution Days zählen nur seit dem letzten FTD (Reset), im rollierenden Fenster
+    dist_dates: dict[str, list[pd.Timestamp]] = {k: [] for k in feats}
+    rally = {k: _RallyTracker() for k in feats}
+    pos = {k: {d: i for i, d in enumerate(f.index)} for k, f in feats.items()}
+    states, counts, events = [], [], []
+
+    for d in dates:
+        for k, f in feats.items():
+            i = pos[k].get(d)
+            if i is None or i == 0:
+                continue
+            row, prev = f.iloc[i], f.iloc[i - 1]
+            # --- Distribution
+            if row["dist_or_stall"]:
+                dist_dates[k].append(d)
+                if row["distribution"]:
+                    events.append({"date": d, "index": k, "type": "distribution_day", "pct": round(row["pct"], 2)})
+            # Fenster: nur die letzten window_days Handelstage dieses Index
+            cutoff_i = max(0, i - p.window_days + 1)
+            cutoff = f.index[cutoff_i]
+            dist_dates[k] = [x for x in dist_dates[k] if x >= cutoff]
+            # --- Rally / FTD (nur in Correction relevant)
+            if state == MarketState.CORRECTION:
+                rally[k].update(row, prev["close"])
+                if (rally[k].day >= p.ftd_earliest_day and row["pct"] >= p.ftd_min_gain_pct and row["vol_up"]):
+                    state = MarketState.CONFIRMED_UPTREND
+                    events.append({"date": d, "index": k, "type": "follow_through_day",
+                                   "rally_day": rally[k].day, "pct": round(row["pct"], 2)})
+                    for kk in dist_dates:
+                        dist_dates[kk] = []
+                    rally = {kk: _RallyTracker() for kk in feats}
+        max_count = max(len(v) for v in dist_dates.values())
+        if state != MarketState.CORRECTION:
+            if max_count >= p.sell_count:
+                state = MarketState.CORRECTION
+                events.append({"date": d, "type": "market_in_correction", "count": max_count})
+                rally = {kk: _RallyTracker() for kk in feats}
+            elif max_count >= p.pressure_count:
+                state = MarketState.UNDER_PRESSURE
+            else:
+                state = MarketState.CONFIRMED_UPTREND
+        states.append(state.value)
+        counts.append({k: len(v) for k, v in dist_dates.items()})
+
+    idx = pd.DatetimeIndex(dates)
+    return MarketTimeline(pd.Series(states, index=idx, name="state"), pd.DataFrame(counts, index=idx), events)

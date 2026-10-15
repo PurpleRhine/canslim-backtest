@@ -1,0 +1,84 @@
+# CAN SLIM System
+
+Regelbasiertes Screening- und Trading-System für **US-Aktien** nach William O'Neils *How to Make Money in Stocks* (4. Aufl.).
+Erst rechnet der Code, Claude prüft nur die Endkandidaten. Der Backtest läuft **ohne** Claude.
+
+> Status: **v0.1 – Gerüst.** Die Kernlogik (Marktrichtung, C/A, RS, Cup-with-Handle/Flat Base, Ranking, Stops, Backtest)
+> läuft und ist getestet. Die Anbindungen an Alpaca, EDGAR und Claude sind geschrieben, aber erst getestet, wenn die Keys gesetzt sind.
+
+## Architektur (Trichter)
+
+| Stufe | Modul | Inhalt | Kosten |
+|---|---|---|---|
+| 0 | `market/direction.py` | Distribution Days, Rally-Versuch, Follow-Through Day → `confirmed_uptrend` / `uptrend_under_pressure` / `correction` | 0 |
+| 1 | `screen/universe.py` | Preis ≥ $15/20, Volumen, Historie | 0 |
+| 2 | `screen/fundamentals.py` + `data/edgar.py` | C und A aus SEC EDGAR, **point-in-time** (nur Werte mit `filed <= Stichtag`) | 0 |
+| 3 | `screen/technicals.py` | RS-Rating (Perzentil), RS-Linie, 52W-Hoch, 50/200-Tage-Linie | 0 |
+| 4 | `screen/bases.py` | Base-Erkennung, Pivot, Tiefe, Handle, Tightness, Volume Dry-up | 0 |
+| 5 | `screen/ranking.py` | **Tier** (A/B/C nach MUST/SHOULD-Regeln) × **Timing** (near_pivot/building/extended/…) | 0 |
+| 6 | `llm/claude_review.py` | nur Endkandidaten: N-Faktor, Einmaleffekte, Wettbewerber (Batch API) | Tokens |
+| 7 | `trading/risk.py`, `trading/broker.py` | Stops 7–8 %, 8-Wochen-Regel, Gewinnziele, Pyramiding, Alpaca-Orders | 0 |
+
+Alle Regeln und Schwellen stehen in `config/params.yaml`; Herleitung und Seitenangaben in `docs/CANSLIM_Regelwerk.md`.
+Werte im Abschnitt `implementation:` sind **eigene Entscheidungen** (nicht aus dem Buch) und sollen per Backtest kalibriert werden.
+
+## Schnellstart (ohne Keys, mit synthetischen Daten)
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -e ".[all]"
+pytest                         # Tests
+canslim screen --demo          # Screening
+canslim daily --demo           # täglicher Check
+canslim backtest --demo        # Backtest
+streamlit run dashboard/app.py # Dashboard
+```
+
+## Mit echten Daten
+
+1. `cp .env.example .env` und ausfüllen:
+   - `ALPACA_API_KEY`, `ALPACA_SECRET_KEY`, `ALPACA_PAPER=true` (erst Paper Trading!)
+   - `SEC_USER_AGENT="Name email@domain"` (Pflicht bei der SEC, kein Key nötig)
+   - `ANTHROPIC_API_KEY` (optional; zusätzlich `implementation.llm.enabled: true` in `params.yaml`)
+2. `canslim screen` – lädt Kurse (Alpaca) und Fundamentaldaten (EDGAR), speichert das Ergebnis in `data/runs/`.
+3. `canslim backtest --start 2018-01-01 --end 2025-12-31` – nutzt die lokal gespeicherten Kurse.
+
+## Betrieb auf Hetzner
+
+`deploy/setup_hetzner.sh` richtet einen frischen Ubuntu-Server ein (Firewall, Tailscale, venv, systemd-Timer):
+
+- `canslim-screen.timer`: Mo + Do 17:30 New-York-Zeit (voller Screen)
+- `canslim-daily.timer`: Mo–Fr 17:45 New-York-Zeit (Marktzustand, Breakouts, Stops – ohne Claude)
+- `canslim-dashboard.service`: Streamlit, nur über die Tailscale-IP erreichbar
+
+## Bekannte Grenzen / nächste Schritte
+
+- [ ] **Survivorship Bias:** Alpaca liefert nur aktive Symbole. Für einen ehrlichen Backtest braucht es delistete Aktien (z. B. Norgate/Sharadar).
+- [ ] Volumen-Feed prüfen (SIP vs. IEX) beim ersten echten Lauf.
+- [ ] Weitere Muster: Double Bottom, High Tight Flag, Ascending Base, Stage-Zählung.
+- [ ] I (institutionelle Eigner, 13F) und Industriegruppen-Ranking (SIC-Codes) ergänzen.
+- [ ] Weitere Verkaufsregeln: Climax-Run, Railroad Tracks, Kanallinie, RS < 70, Gruppen-Wash-over.
+- [ ] Claude-Review: 10-Q-Auszüge für Kandidaten laden und `review_candidates()` in `pipeline/runs.py` anbinden.
+- [ ] `daily_check`: Positionen vom Broker holen, `evaluate_exit()` anwenden, Stop-Orders setzen.
+- [ ] Performance: Backtest über ~6.000 Aktien beschleunigen (Vorfilter, Caching).
+
+## Struktur
+
+```
+config/params.yaml          alle Parameter (Buch + Implementierungsentscheidungen)
+docs/CANSLIM_Regelwerk.md   Regelwerk mit IDs und Seitenangaben
+src/canslim/
+  data/       prices.py (Alpaca/lokal/synthetisch), edgar.py, store.py
+  market/     direction.py
+  screen/     universe.py, fundamentals.py, technicals.py, bases.py, ranking.py, screener.py
+  llm/        claude_review.py
+  trading/    risk.py, broker.py
+  backtest/   engine.py
+  pipeline/   runs.py, fundamentals_source.py
+  cli.py
+dashboard/app.py
+deploy/     systemd-Units, setup_hetzner.sh
+tests/
+```
+
+Kein Anlageberater-Ersatz. Erst Paper Trading, dann mit kleinem Kapital.

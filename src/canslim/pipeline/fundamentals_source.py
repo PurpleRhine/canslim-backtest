@@ -1,0 +1,50 @@
+"""Verbindet EDGAR-Daten mit der C/A-Bewertung -> FundamentalsFn für Screener und Backtest."""
+
+from __future__ import annotations
+
+import logging
+
+import pandas as pd
+
+from canslim.data.edgar import EdgarClient, annual_series, facts_to_frame, instant_series, quarterly_series
+from canslim.screen.fundamentals import FundamentalResult, evaluate_fundamentals
+
+log = logging.getLogger(__name__)
+
+
+class EdgarFundamentals:
+    """Callable(symbol, as_of) -> FundamentalResult | None. Lädt companyfacts einmal pro Symbol."""
+
+    def __init__(self, client: EdgarClient):
+        self.client = client
+        self._ciks = client.ticker_map()
+        self._frames: dict[str, pd.DataFrame | None] = {}
+
+    def frame(self, symbol: str) -> pd.DataFrame | None:
+        if symbol not in self._frames:
+            cik = self._ciks.get(symbol.upper().replace(".", "-"))
+            if cik is None:
+                self._frames[symbol] = None
+            else:
+                try:
+                    self._frames[symbol] = facts_to_frame(self.client.company_facts(cik))
+                except Exception as e:  # noqa: BLE001 – einzelne Firmen dürfen scheitern
+                    log.warning("EDGAR %s: %s", symbol, e)
+                    self._frames[symbol] = None
+        return self._frames[symbol]
+
+    def __call__(self, symbol: str, as_of: pd.Timestamp) -> FundamentalResult | None:
+        f = self.frame(symbol)
+        if f is None or f.empty:
+            return None
+        eps_q = quarterly_series(f, "eps_diluted", as_of)["value"]
+        rev_q = quarterly_series(f, "revenue", as_of)["value"]
+        eps_y = annual_series(f, "eps_diluted", as_of)["value"]
+        ni_q = quarterly_series(f, "net_income", as_of)["value"]
+        eq = instant_series(f, "equity", as_of)["value"]
+        ni_ttm = float(ni_q.iloc[-4:].sum()) if len(ni_q) >= 4 else None
+        equity = float(eq.iloc[-1]) if len(eq) else None
+        res = evaluate_fundamentals(eps_q, rev_q, eps_y, ni_ttm, equity)
+        if len(eps_q):
+            res.metrics["last_quarter_end"] = eps_q.index[-1].date().isoformat()
+        return res

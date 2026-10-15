@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "canslim"
+version = "0.1.0"
+description = "Regelbasiertes CAN-SLIM-Screening- und Trading-System für US-Aktien (Alpaca + SEC EDGAR + Claude API)"
+requires-python = ">=3.11"
+dependencies = [
+    "pandas>=2.1",
+    "numpy>=1.26",
+    "pyyaml>=6.0",
+    "requests>=2.31",
+    "pyarrow>=14",
+    "python-dotenv>=1.0",
+]
+
+[project.optional-dependencies]
+alpaca = ["alpaca-py>=0.30"]
+llm = ["anthropic>=0.40"]
+dashboard = ["streamlit>=1.35", "plotly>=5.20"]
+dev = ["pytest>=8"]
+all = ["canslim[alpaca,llm,dashboard,dev]"]
+
+[project.scripts]
+canslim = "canslim.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
