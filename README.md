@@ -58,7 +58,7 @@ streamlit run dashboard/app.py # Dashboard
 - **Marktzustand startet in `correction`**; erst ein Follow-Through Day erlaubt Käufe (M-24). Der Backtest warnt, wenn weniger als `warmup_days` Index-Historie vor dem Start liegt.
 - **LOSS-03:** Ist der Markt unter Druck bzw. in Korrektur, wird der Stop offener Positionen auf 4 % bzw. 3 % unter Einstand angehoben (nie über einen schon höheren Breakeven-Stop hinweg gesenkt).
 - **Nach der 8-Wochen-Regel** gibt es kein festes Gewinnziel mehr (PROFIT-03, HOLD-01); verkauft wird über die technischen Signale.
-- **NYSE-Mindestpreis $20** greift, sobald die Börse bekannt ist (Alpaca-Assets, gespeichert in `data/exchanges.json`).
+- **Mindestpreis $15 für alle Börsen** (Abweichung vom Buch: Nasdaq $15 / NYSE $20; einstellbar über `implementation.universe.min_price_usd`, `null` = Buchwerte). Geprüft wird der damals gehandelte Kurs, nicht der split-bereinigte – sonst fielen spätere Split-Aktien wie NVIDIA im Backtest als „Penny Stocks“ heraus.
 
 ## Bekannte Grenzen / nächste Schritte
 

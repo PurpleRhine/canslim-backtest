@@ -196,6 +196,8 @@ implementation:
     initial_state: "correction"            # Startzustand vor dem ersten Datentag: erst ein FTD erlaubt Käufe (M-24)
     warmup_days: 120                       # Handelstage Index-Historie vor Backtest-Start (sonst Warnung)
   universe:
+    min_price_usd: 15                      # ein Mindestpreis für alle Börsen (Buch: Nasdaq 15 / NYSE 20, nie < 10);
+                                           # null -> Buchwerte je Börse. Geprüft am damals gehandelten Kurs.
     min_avg_dollar_volume: 5000000         # USD/Tag (Ø 50 Tage)
     min_avg_volume_shares: 300000
   technicals:

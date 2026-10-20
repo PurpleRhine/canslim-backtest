@@ -11,11 +11,21 @@ def _ind(price: float) -> pd.DataFrame:
     return add_indicators(pd.DataFrame({"open": c, "high": c, "low": c, "close": c, "volume": 1e6}, index=idx))
 
 
-def test_nyse_min_price_20_nasdaq_15():
-    ind = _ind(17.0)
-    assert universe_filter(ind, "NASDAQ")["pass"]
-    assert not universe_filter(ind, "NYSE")["pass"]
-    assert universe_filter(ind)["pass"]          # Börse unbekannt -> Nasdaq-Regel
+def test_min_price_15_for_all_exchanges():
+    for exchange in ("NASDAQ", "NYSE", None):
+        assert universe_filter(_ind(17.0), exchange)["pass"]
+        assert not universe_filter(_ind(14.0), exchange)["pass"]
+
+
+def test_price_filter_uses_traded_not_split_adjusted_price():
+    # Split-bereinigt $1.50, damals tatsächlich $30 (z. B. vor einem 20:1-Split) -> im Universum
+    idx = pd.bdate_range("2016-01-01", periods=260)
+    adj = np.full(len(idx), 1.5)
+    df = pd.DataFrame({"open": adj, "high": adj, "low": adj, "close": adj, "volume": 20e6,
+                       "close_raw": 30.0, "volume_raw": 1e6}, index=idx)
+    ind = add_indicators(df)
+    assert universe_filter(ind)["pass"]
+    assert not universe_filter(add_indicators(df.drop(columns=["close_raw", "volume_raw"])))["pass"]
 
 
 def test_fund_names_are_excluded_but_companies_kept():

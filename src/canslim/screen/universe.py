@@ -18,12 +18,16 @@ def universe_filter(ind: pd.DataFrame, exchange: str | None = None) -> dict:
     if len(ind) < 200:
         return {"pass": False, "reasons": ["zu wenig Historie (<200 Tage)"]}
     last = ind.iloc[-1]
-    min_price = u.get("min_price_nyse", 20) if (exchange or "").upper() == "NYSE" else u.get("min_price_nasdaq", 15)
-    if last["close"] < min_price:
+    min_price = impl.get("min_price_usd")  # Implementierungsentscheidung: ein Wert für alle Börsen
+    if min_price is None:                  # sonst Buchwerte je Börse
+        min_price = u.get("min_price_nyse", 20) if (exchange or "").upper() == "NYSE" else u.get("min_price_nasdaq", 15)
+    price = last["price_raw"] if "price_raw" in last else last["close"]
+    if price < min_price:
         reasons.append(f"Preis < ${min_price}")
-    if last["close"] > u.get("max_price", 300) * 3:  # max_price ist nur Richtwert
+    if price > u.get("max_price", 300) * 3:  # max_price ist nur Richtwert
         reasons.append("Preis extrem hoch")
-    if pd.isna(last["avg_vol"]) or last["avg_vol"] < impl.get("min_avg_volume_shares", 300_000):
+    shares = last["avg_vol_shares"] if "avg_vol_shares" in last else last["avg_vol"]
+    if pd.isna(shares) or shares < impl.get("min_avg_volume_shares", 300_000):
         reasons.append("Ø-Volumen zu gering")
     if pd.isna(last["dollar_vol_avg"]) or last["dollar_vol_avg"] < impl.get("min_avg_dollar_volume", 5_000_000):
         reasons.append("Ø-Dollarvolumen zu gering")

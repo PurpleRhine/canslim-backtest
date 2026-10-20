@@ -18,7 +18,7 @@ from typing import Protocol
 import numpy as np
 import pandas as pd
 
-from canslim.data import BAR_COLUMNS
+from canslim.data import BAR_COLUMNS, RAW_COLUMNS
 
 
 # Namensmuster von ETFs, ETNs, gehebelten Produkten und Fonds. Sie würden das RS-Ranking verzerren
@@ -91,23 +91,32 @@ class AlpacaPriceProvider:
         from alpaca.data.requests import StockBarsRequest
         from alpaca.data.timeframe import TimeFrame
 
-        out: dict[str, pd.DataFrame] = {}
-        for i in range(0, len(symbols), chunk):
+        def fetch(syms: list[str], adjustment) -> dict[str, pd.DataFrame]:
             req = StockBarsRequest(
-                symbol_or_symbols=symbols[i : i + chunk],
+                symbol_or_symbols=syms,
                 timeframe=TimeFrame.Day,
                 start=datetime.combine(start, datetime.min.time()),
                 end=datetime.combine(end, datetime.min.time()),
-                adjustment=Adjustment.ALL,
+                adjustment=adjustment,
                 feed=DataFeed.SIP if self._feed == "sip" else DataFeed.IEX,
             )
             df = self._data.get_stock_bars(req).df
-            if df.empty:
-                continue
-            for sym, g in df.groupby(level=0):
+            res = {}
+            for sym, g in ([] if df.empty else df.groupby(level=0)):
                 g = g.droplevel(0)
                 g.index = pd.to_datetime(g.index).tz_localize(None).normalize()
-                out[str(sym)] = g[BAR_COLUMNS].astype(float)
+                res[str(sym)] = g[BAR_COLUMNS].astype(float)
+            return res
+
+        out: dict[str, pd.DataFrame] = {}
+        for i in range(0, len(symbols), chunk):
+            syms = symbols[i : i + chunk]
+            adj, raw = fetch(syms, Adjustment.ALL), fetch(syms, Adjustment.RAW)
+            for sym, g in adj.items():
+                if sym in raw:
+                    r = raw[sym][["close", "volume"]].set_axis(RAW_COLUMNS, axis=1)
+                    g = g.join(r)
+                out[sym] = g
         return out
 
     def trading_days(self, start: date, end: date) -> list[date]:
