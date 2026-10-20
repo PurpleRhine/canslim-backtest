@@ -21,10 +21,17 @@ FundamentalsFn = Callable[[str, pd.Timestamp], FundamentalResult | None]
 
 def screen_universe(as_of: pd.Timestamp, indicators: dict[str, pd.DataFrame], rs: pd.DataFrame,
                     market_state: str, fundamentals_fn: FundamentalsFn | None = None,
-                    rs_lines: dict[str, pd.DataFrame] | None = None) -> pd.DataFrame:
+                    rs_lines: dict[str, pd.DataFrame] | None = None,
+                    exchanges: dict[str, str] | None = None,
+                    allow_missing_must: bool | None = None) -> pd.DataFrame:
     """indicators: je Symbol Indikator-DataFrame (technicals.add_indicators), ungeschnitten.
-    rs: RS-Ratings (Datum x Symbol). Es wird strikt nur auf Daten <= as_of zugegriffen."""
+    rs: RS-Ratings (Datum x Symbol). Es wird strikt nur auf Daten <= as_of zugegriffen.
+    exchanges: Symbol -> Börse (für den NYSE-Mindestpreis); fehlt sie, gilt der Nasdaq-Wert.
+    allow_missing_must: None -> config implementation.ranking.allow_missing_must."""
     L = P("canslim_params", "L_leader", default={})
+    if allow_missing_must is None:
+        allow_missing_must = bool(P("implementation", "ranking", "allow_missing_must", default=False))
+    exchanges = exchanges or {}
     rows = []
     rs_today = rs.loc[:as_of].iloc[-1] if len(rs.loc[:as_of]) else pd.Series(dtype=float)
     bull = market_state != "correction"
@@ -33,7 +40,7 @@ def screen_universe(as_of: pd.Timestamp, indicators: dict[str, pd.DataFrame], rs
         ind = ind_full.loc[:as_of]
         if len(ind) == 0 or ind.index[-1] < as_of - pd.Timedelta(days=5):
             continue  # kein aktueller Kurs (z. B. delistet)
-        uni = universe_filter(ind)
+        uni = universe_filter(ind, exchanges.get(sym))
         if not uni["pass"]:
             continue
         last = ind.iloc[-1]
@@ -65,7 +72,7 @@ def screen_universe(as_of: pd.Timestamp, indicators: dict[str, pd.DataFrame], rs
         checks["B-06_dry_up"] = base.dry_up if base.found else None
         checks = {k: (None if v is None else bool(v)) for k, v in checks.items()}
         timing, dist = B.timing_state(float(last["close"]), base)
-        rr = rank(checks)
+        rr = rank(checks, allow_missing_must=allow_missing_must)
         rows.append({
             "symbol": sym, "date": as_of, "close": float(last["close"]), "rs_rating": rs_val,
             "pct_off_high": round(float(last["pct_off_high"]), 1) if pd.notna(last["pct_off_high"]) else None,
@@ -73,7 +80,7 @@ def screen_universe(as_of: pd.Timestamp, indicators: dict[str, pd.DataFrame], rs
             "base_type": base.base_type, "base_weeks": base.weeks, "base_depth_pct": base.depth_pct,
             "pivot": base.pivot, "pct_from_pivot": dist, "timing": timing,
             "breakout_today": B.breakout_today(last, base.pivot) if base.found else False,
-            "tier": rr.tier, "score": rr.score,
+            "tier": rr.tier, "score": rr.score, "incomplete": rr.incomplete,
             "must_failed": rr.must_failed, "must_missing": rr.must_missing,
             "should_passed": rr.should_passed, "should_failed": rr.should_failed,
             "warnings": rr.warnings,

@@ -78,7 +78,8 @@ def main(argv: list[str] | None = None) -> None:
             from canslim.pipeline.runs import make_fundamentals
 
             fund = make_fundamentals()
-        res = run_backtest(bars, BacktestConfig(start=start, end=end), fund)
+        cfg = BacktestConfig(start=start, end=end, allow_missing_must=args.demo)
+        res = run_backtest(bars, cfg, fund, exchanges=None if args.demo else store.load_exchanges())
         out = store.runs_dir() / f"backtest_{start.date()}_{end.date()}"
         res.equity.to_frame().to_parquet(out.with_suffix(".equity.parquet"))
         res.trades.to_parquet(out.with_suffix(".trades.parquet"))

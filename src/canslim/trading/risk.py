@@ -2,9 +2,12 @@
 
 Implementiert in v0.1:
     LOSS-01   Stop 7-8 % unter Kaufpreis (Bärenmarkt: 3 %)
+    LOSS-03   Markt unter Druck / in Korrektur: Stop auf 4 % bzw. 3 % unter Kaufpreis anheben
     LOSS-10   Breakeven: nach ~+15 % (max. Gewinn) nie wieder ins Minus
     PROFIT-01 Gewinnmitnahme bei +20-25 %
     PROFIT-02 8-Wochen-Regel: +20 % innerhalb 3 Wochen -> 8 Wochen halten
+    PROFIT-03 / HOLD-01: nach der 8-Wochen-Regel KEIN festes Gewinnziel mehr; der Leader wird
+              gehalten, bis ein technisches Verkaufssignal (10-Wochen-Linie, Climax) greift
     SELL-03   Exhaustion Gap (nach >= 18 Wochen)
     SELL-01   größter Tagesanstieg seit Kauf (nach langem Lauf) – nur Warnung
     BRK-06    Wochenschluss unter 10-Wochen-Linie bei überdurchschnittlichem Volumen
@@ -75,9 +78,20 @@ def pyramid_signal(pos: Position, close: float) -> bool:
     return close >= pos.entry_price * (1 + lo / 100) and close <= ref * (1 + ep.get("max_chase_above_pivot_pct", 5) / 100)
 
 
+def tight_stop_pct(market_state: str) -> float | None:
+    """LOSS-03: Stop-Abstand in % bei bärischen Bedingungen, None im bestätigten Aufwärtstrend."""
+    ix = P("implementation", "exit", default={})
+    if market_state == "uptrend_under_pressure":
+        return ix.get("tight_stop_pct_under_pressure", 4)
+    if market_state == "correction":
+        return ix.get("tight_stop_pct_correction", 3)
+    return None
+
+
 def evaluate_exit(pos: Position, daily: pd.DataFrame, weekly: pd.DataFrame | None = None,
-                  bear: bool = False) -> tuple[str | None, list[str]]:
+                  market_state: str = "confirmed_uptrend") -> tuple[str | None, list[str]]:
     """daily: Indikator-DataFrame der Aktie bis einschließlich heute.
+    market_state: Marktzustand nach Schluss von heute (für LOSS-03).
     Rückgabe: (exit_grund | None, warnungen). Ausführung erfolgt am nächsten Handelstag."""
     ex = P("canslim_params", "exit_profit", default={})
     el = P("canslim_params", "exit_loss", default={})
@@ -101,14 +115,20 @@ def evaluate_exit(pos: Position, daily: pd.DataFrame, weekly: pd.DataFrame | Non
 
     # --- Stops
     if pos.stop is None:
-        pos.stop = initial_stop(pos.entry_price, bear)
+        pos.stop = initial_stop(pos.entry_price, market_state == "correction")
     # Erst gegen den Stop prüfen, der HEUTE aktiv war; danach ggf. für morgen anheben.
     if low <= pos.stop:
         return ("LOSS-01_stop" if pos.stop < pos.entry_price else "LOSS-10_breakeven"), warnings
     if max_gain >= el.get("breakeven_rule_trigger_gain_pct", 15):
         pos.stop = max(pos.stop, pos.entry_price)          # LOSS-10 (gilt ab morgen)
+    tight = tight_stop_pct(market_state)
+    if tight is not None:                                   # LOSS-03 (gilt ab morgen)
+        pos.stop = max(pos.stop, round(pos.entry_price * (1 - tight / 100), 4))
+        if close <= pos.stop:
+            return "LOSS-03_tight_stop", warnings
 
-    # --- Gewinnmitnahme
+    # --- Gewinnmitnahme (PROFIT-01). Hat die 8-Wochen-Regel gegriffen, gilt danach PROFIT-03:
+    # kein festes Ziel, sondern Halten bis zu einem technischen Verkaufssignal.
     if not in_hold and pos.eight_week_hold_until is None:
         if gain >= ex.get("standard_take_profit_pct", [20, 25])[0]:
             return "PROFIT-01_target", warnings

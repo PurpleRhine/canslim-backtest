@@ -8,6 +8,8 @@ Regeln (docs/CANSLIM_Regelwerk.md §3):
     M-20  Rally Day 1: erster Schluss im Plus nach neuem Korrekturtief
     M-21  FTD: ab Rally-Tag 4, kräftiger Anstieg, Volumen > Vortag
     M-23  Tag-3-Ausnahme (nicht implementiert, bewusst konservativ)
+    M-24  Ohne FTD kein Bullenmarkt: Startzustand ist standardmäßig "correction"
+          (config implementation.market.initial_state), Käufe erst nach dem ersten FTD.
 
 Alles ist kausal: der Zustand an Tag t nutzt nur Daten bis einschließlich t.
 """
@@ -106,9 +108,11 @@ class MarketTimeline:
 
 
 def compute_market_timeline(indexes: dict[str, pd.DataFrame], p: MarketParams | None = None,
-                            initial_state: MarketState = MarketState.CONFIRMED_UPTREND) -> MarketTimeline:
+                            initial_state: MarketState | None = None) -> MarketTimeline:
     """Berechnet den Marktzustand Tag für Tag über alle übergebenen Indizes (ETF-Proxys)."""
     p = p or MarketParams.from_config()
+    if initial_state is None:
+        initial_state = MarketState(P("implementation", "market", "initial_state", default="correction"))
     feats = {k: daily_features(v, p) for k, v in indexes.items()}
     dates = sorted(set().union(*[f.index for f in feats.values()]))
     state = initial_state

@@ -51,6 +51,15 @@ streamlit run dashboard/app.py # Dashboard
 - `canslim-daily.timer`: Mo–Fr 17:45 New-York-Zeit (Marktzustand, Breakouts, Stops – ohne Claude)
 - `canslim-dashboard.service`: Streamlit, nur über die Tailscale-IP erreichbar
 
+## Wichtige Verhaltensregeln
+
+- **Käufe und Nachkäufe nur im `confirmed_uptrend`** (BUY-01, M-06). Bei `uptrend_under_pressure` werden keine neuen Breakouts gekauft.
+- **Fehlende MUST-Daten deckeln das Tier auf C** (z. B. keine EDGAR-Daten, IPO mit < 4 Geschäftsjahren). Nur Demo-Läufe setzen `allow_missing_must`.
+- **Marktzustand startet in `correction`**; erst ein Follow-Through Day erlaubt Käufe (M-24). Der Backtest warnt, wenn weniger als `warmup_days` Index-Historie vor dem Start liegt.
+- **LOSS-03:** Ist der Markt unter Druck bzw. in Korrektur, wird der Stop offener Positionen auf 4 % bzw. 3 % unter Einstand angehoben (nie über einen schon höheren Breakeven-Stop hinweg gesenkt).
+- **Nach der 8-Wochen-Regel** gibt es kein festes Gewinnziel mehr (PROFIT-03, HOLD-01); verkauft wird über die technischen Signale.
+- **NYSE-Mindestpreis $20** greift, sobald die Börse bekannt ist (Alpaca-Assets, gespeichert in `data/exchanges.json`).
+
 ## Bekannte Grenzen / nächste Schritte
 
 - [ ] **Survivorship Bias:** Alpaca liefert nur aktive Symbole. Für einen ehrlichen Backtest braucht es delistete Aktien (z. B. Norgate/Sharadar).

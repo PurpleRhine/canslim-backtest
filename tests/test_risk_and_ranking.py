@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 
-from canslim.screen.ranking import rank
+from canslim.screen.ranking import is_buy_candidate, rank
 from canslim.screen.technicals import add_indicators
 from canslim.trading.risk import Position, evaluate_exit, initial_stop, pyramid_signal
 
@@ -16,6 +16,23 @@ def _ind(closes, start="2024-01-01"):
 def test_initial_stop_8pct_and_bear_3pct():
     assert initial_stop(100) == 92.0
     assert initial_stop(100, bear=True) == 97.0
+
+
+def test_tight_stop_when_market_under_pressure():
+    # LOSS-03: -5 % ist im bestätigten Aufwärtstrend ok, unter Druck (Stop 4 %) nicht mehr
+    ind = _ind([100] * 5 + [95])
+    p = Position("X", ind.index[0], 100.0, 10)
+    assert evaluate_exit(p, ind, market_state="confirmed_uptrend")[0] is None
+    p2 = Position("X", ind.index[0], 100.0, 10)
+    assert evaluate_exit(p2, ind, market_state="uptrend_under_pressure")[0] == "LOSS-03_tight_stop"
+    assert p2.stop == 96.0
+
+
+def test_tight_stop_never_lowers_breakeven_stop():
+    ind = _ind([100, 110, 116, 114, 112])
+    p = Position("X", ind.index[0], 100.0, 10)
+    evaluate_exit(p, ind, market_state="correction")
+    assert p.stop == 100.0      # LOSS-10 (Breakeven) bleibt über dem 3-%-Stop
 
 
 def test_stop_hit():
@@ -55,3 +72,16 @@ def test_rank_tiers():
     assert rank({**must, "C-02": False}).tier == "C"
     assert rank({**must, "C-02": False, "A-05": False}).tier == "-"
     assert rank({**must, "A-05": None}).must_missing == ["A-05"]
+
+
+def test_missing_must_caps_tier_unless_allowed():
+    must = {k: True for k in ["U-universe", "C-02", "A-01", "A-05", "L-01", "B-02", "B-01"]}
+    r = rank({**must, "C-02": None, "A-01": None})
+    assert r.tier == "C" and r.incomplete
+    assert rank({**must, "C-02": None}, allow_missing_must=True).tier in ("A", "B")
+
+
+def test_buy_candidate_only_in_confirmed_uptrend():
+    assert is_buy_candidate("A", "near_pivot", "confirmed_uptrend")
+    assert not is_buy_candidate("A", "near_pivot", "uptrend_under_pressure")
+    assert not is_buy_candidate("A", "near_pivot", "correction")

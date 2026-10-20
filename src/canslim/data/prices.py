@@ -37,6 +37,11 @@ class AlpacaPriceProvider:
         self._data = StockHistoricalDataClient(api_key, secret_key)
         self._trading = TradingClient(api_key, secret_key, paper=paper)
         self._feed = feed
+        self._exchanges: dict[str, str] = {}
+
+    def exchanges(self) -> dict[str, str]:
+        """Symbol -> Börse (NYSE, NASDAQ, ...), gefüllt durch list_symbols()."""
+        return dict(self._exchanges)
 
     def list_symbols(self) -> list[str]:
         """Aktive, handelbare US-Aktien (NYSE, NASDAQ, AMEX). ETFs werden später per Filter entfernt."""
@@ -47,11 +52,12 @@ class AlpacaPriceProvider:
             GetAssetsRequest(status=AssetStatus.ACTIVE, asset_class=AssetClass.US_EQUITY)
         )
         ok_exchanges = {"NYSE", "NASDAQ", "AMEX", "ARCA", "BATS"}
-        return sorted(
-            a.symbol
+        self._exchanges = {
+            a.symbol: str(getattr(a.exchange, "value", a.exchange))
             for a in assets
             if a.tradable and str(getattr(a.exchange, "value", a.exchange)) in ok_exchanges and "." not in a.symbol
-        )
+        }
+        return sorted(self._exchanges)
 
     def get_bars(self, symbols: list[str], start: date, end: date, chunk: int = 200) -> dict[str, pd.DataFrame]:
         from alpaca.data.enums import Adjustment, DataFeed

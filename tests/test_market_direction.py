@@ -23,8 +23,17 @@ def test_five_distribution_days_trigger_correction():
     for _ in range(5):              # 5x: +0,5 % leicht, dann -1 % auf höherem Volumen
         closes += [closes[-1] * 1.005, closes[-1] * 1.005 * 0.99]
         vols += [1000, 1500]
-    tl = compute_market_timeline({"SPY": _bars(closes, vols)}, MarketParams(count_stall_days=False))
+    tl = compute_market_timeline({"SPY": _bars(closes, vols)}, MarketParams(count_stall_days=False),
+                                 initial_state=MarketState.CONFIRMED_UPTREND)
+    assert tl.states.iloc[1] == MarketState.CONFIRMED_UPTREND.value
     assert tl.states.iloc[-1] == MarketState.CORRECTION.value
+
+
+def test_default_start_state_is_correction_until_ftd():
+    # M-24: ohne FTD kein Bullenmarkt – auch ein steigender Markt ohne FTD bleibt in Correction
+    closes = [100 + 0.1 * i for i in range(30)]
+    tl = compute_market_timeline({"SPY": _bars(closes, [1000] * 30)}, MarketParams(count_stall_days=False))
+    assert set(tl.states) == {MarketState.CORRECTION.value}
 
 
 def test_follow_through_day_from_day_4():

@@ -41,6 +41,19 @@ def load_all_bars(symbols: list[str] | None = None) -> dict[str, pd.DataFrame]:
     return out
 
 
+def save_exchanges(exchanges: dict[str, str]) -> None:
+    """Symbol -> Börse; wird beim Screening gespeichert und vom Backtest wiederverwendet."""
+    if exchanges:
+        f = data_dir() / "exchanges.json"
+        old = json.loads(f.read_text()) if f.exists() else {}
+        f.write_text(json.dumps({**old, **exchanges}, indent=0, sort_keys=True))
+
+
+def load_exchanges() -> dict[str, str]:
+    f = data_dir() / "exchanges.json"
+    return json.loads(f.read_text()) if f.exists() else {}
+
+
 def runs_dir() -> Path:
     p = data_dir() / "runs"
     p.mkdir(parents=True, exist_ok=True)
