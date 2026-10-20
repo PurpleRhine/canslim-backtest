@@ -1,0 +1,127 @@
+/* SlimShady Terminal – Design-Tokens aus docs/terminal/SPEC.md §2 und den Mockups */
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap');
+
+:root {
+  --bg: #07090C; --panel: #0E1217; --head: #0A0D11; --tape: #0B0F14;
+  --border: #1F2733; --line: #151C25; --text: #E3E8EF; --muted: #8B97A8;
+  --accent: #FFB020; --up: #2FD08B; --down: #FF6B6F; --info: #5DB4FF; --purple: #B48CFF;
+  --mono: 'IBM Plex Mono', ui-monospace, monospace; --sans: 'IBM Plex Sans', system-ui, sans-serif;
+}
+
+/* Streamlit-Rahmen */
+.stApp, [data-testid="stAppViewContainer"], [data-testid="stHeader"] { background: var(--bg); color: var(--text); }
+[data-testid="stHeader"], [data-testid="stToolbar"], [data-testid="stDecoration"], [data-testid="stStatusWidget"] { display: none !important; }
+[data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"] { display: none; }
+.block-container, [data-testid="stMainBlockContainer"] { padding: 0 16px 24px !important; max-width: 1680px; }
+html, body, .stApp { font-family: var(--sans); }
+[data-testid="stVerticalBlock"] { gap: 12px; }
+[data-testid="stElementContainer"]:has(> iframe[height="0"]) { display: none; }
+a { color: var(--muted); } a:hover { color: var(--accent); }
+
+/* Panels: Streamlit-Container mit key="panel_…" bekommen die Klasse st-key-panel_… */
+[class*="st-key-panel"] { background: var(--panel); border: 1px solid var(--border); border-radius: 2px; min-width: 0; gap: 0 !important; }
+[class*="st-key-panel"] > div { gap: 0 !important; }
+[class*="st-key-panel"] [data-testid="stPlotlyChart"] { padding: 0 4px 4px; }
+.t-panel { background: var(--panel); border: 1px solid var(--border); border-radius: 2px; min-width: 0; }
+.t-h { font-family: var(--mono); font-weight: 600; font-size: 11px; letter-spacing: .08em; color: var(--accent);
+       text-transform: uppercase; padding: 8px 12px; border-bottom: 1px solid var(--border);
+       display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.t-h span { color: var(--muted); font-weight: 500; letter-spacing: .04em; text-align: right; }
+.t-body { padding: 12px; font-family: var(--mono); font-size: 12px; }
+.t-empty { padding: 18px 12px; font-family: var(--mono); font-size: 12px; color: var(--muted); white-space: normal; line-height: 1.5; }
+.t-note { font-family: var(--mono); font-size: 11px; color: var(--muted); white-space: normal; line-height: 1.5; }
+
+/* Tabellen */
+.scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.t-tbl { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; }
+.t-tbl th { color: var(--muted); font-weight: 500; text-align: right; padding: 6px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; font-size: 11px; }
+.t-tbl td { padding: 6px 10px; text-align: right; border-bottom: 1px solid var(--line); color: var(--text); white-space: nowrap; }
+.t-tbl th:first-child, .t-tbl td:first-child { text-align: left; }
+.t-tbl td.l, .t-tbl th.l { text-align: left; }
+.t-tbl th.rc, .t-tbl td.rc { text-align: center; padding: 6px 4px; }
+.t-tbl tr:hover td { background: #131A23; }
+.t-tbl a.sym { color: var(--accent); text-decoration: none; font-weight: 600; }
+
+.up { color: var(--up); } .dn { color: var(--down); } .mut { color: var(--muted); } .amb { color: var(--accent); } .blu { color: var(--info); }
+.ok { color: var(--up); } .no { color: var(--down); }
+.r1 { color: var(--up); } .r0 { color: var(--down); } .rn { color: #55606E; }
+.grade { display: inline-block; min-width: 22px; text-align: center; font-weight: 600; padding: 1px 4px; }
+
+/* Kopfzeile, Tasten, Pills */
+.t-header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 10px 16px; margin: 0 -16px;
+            border-bottom: 1px solid var(--border); background: var(--head); }
+.t-logo { font-family: var(--mono); font-weight: 600; font-size: 14px; letter-spacing: .1em; color: var(--accent); }
+.t-logo span { color: var(--muted); font-weight: 500; }
+.t-nav { display: flex; flex-wrap: wrap; gap: 6px; }
+.t-key { font-family: var(--mono); font-size: 12px; text-decoration: none !important; padding: 6px 10px; border: 1px solid var(--border);
+         color: #B8C2CF !important; border-radius: 2px; white-space: nowrap; }
+.t-key b { color: var(--accent); font-weight: 600; margin-right: 6px; }
+.t-key.on { background: var(--accent); color: var(--bg) !important; border-color: var(--accent); }
+.t-key.on b { color: var(--bg); }
+.t-pills { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-left: auto; }
+.pill { font-family: var(--mono); font-size: 11px; padding: 2px 8px; border-radius: 2px; border: 1px solid var(--border); color: #B8C2CF; white-space: nowrap; }
+.pill.demo { color: var(--accent); border-color: #5A4410; }
+.pill.good { color: var(--up); border-color: #1E5C43; }
+.pill.bad { color: var(--down); border-color: #6A2A2D; }
+
+/* Marktleiste */
+.t-tape { display: flex; flex-wrap: wrap; align-items: stretch; border-bottom: 1px solid var(--border); background: var(--tape);
+          font-family: var(--mono); font-size: 12px; margin: 0 -16px; }
+.t-tape > div { padding: 10px 16px; border-right: 1px solid var(--border); display: flex; gap: 10px; align-items: baseline; }
+.t-state { font-weight: 600; letter-spacing: .06em; align-items: center !important; }
+.st-up { background: #0E2A1E; color: var(--up); } .st-pr { background: #2A220E; color: var(--accent); } .st-co { background: #2A1214; color: var(--down); }
+.st-na { background: var(--panel); color: var(--muted); }
+
+/* KPI-Kacheln */
+.t-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 1px; background: var(--border); border: 1px solid var(--border); }
+.t-kpis > div { background: var(--panel); padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; min-width: 0; font-family: var(--mono); }
+.kpi-l { font-family: var(--mono); font-size: 11px; color: var(--muted); letter-spacing: .06em; text-transform: uppercase; }
+.kpi-v { font-family: var(--mono); font-size: 22px; color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kpi-s { font-family: var(--mono); font-size: 11px; }
+
+/* Balkenlisten (Exposure, Exit-Gründe, Ausfallgründe) */
+.bars { padding: 12px; display: flex; flex-direction: column; gap: 9px; font-family: var(--mono); font-size: 12px; }
+.bar-row { display: grid; grid-template-columns: minmax(90px, 150px) minmax(0, 1fr) 40px 70px; gap: 8px; align-items: center; }
+.bar-row.three { grid-template-columns: minmax(90px, 120px) minmax(0, 1fr) 48px; }
+.bar-track { height: 8px; background: var(--line); } .bar-fill { height: 8px; }
+
+.kv { display: flex; justify-content: space-between; gap: 12px; padding: 6px 12px; border-bottom: 1px solid var(--line); font-family: var(--mono); font-size: 12px; }
+.kv span:first-child { color: var(--muted); }
+.kv:last-child { border-bottom: 0; }
+
+/* Quadrant Prozess × Ergebnis */
+.quad { display: grid; grid-template-columns: 90px repeat(2, minmax(0, 1fr)); gap: 6px; font-family: var(--mono); font-size: 12px; }
+.quad .cell { padding: 12px; display: flex; flex-direction: column; gap: 4px; }
+.quad .n { font-size: 22px; }
+.q-ok-win { background: #0E2A1E; border: 1px solid #1E5C43; } .q-ok-win .n { color: var(--up); } .q-ok-win .d { color: #8FD9B6; font-size: 11px; }
+.q-ok-loss { background: #10202A; border: 1px solid #23485E; } .q-ok-loss .n { color: var(--info); } .q-ok-loss .d { color: #9CCBEA; font-size: 11px; }
+.q-bad-win { background: #2A220E; border: 1px solid #5A4410; } .q-bad-win .n { color: var(--accent); } .q-bad-win .d { color: #E6C77D; font-size: 11px; }
+.q-bad-loss { background: #2A1214; border: 1px solid #6A2A2D; } .q-bad-loss .n { color: var(--down); } .q-bad-loss .d { color: #F0A3A5; font-size: 11px; }
+
+/* Kästchenleiste Distribution Days, Zustandskacheln */
+.cells { display: grid; grid-template-columns: repeat(25, minmax(0, 1fr)); gap: 2px; }
+.cells div { height: 10px; background: #1A222C; } .cells div.hit { background: var(--accent); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1px; background: var(--border); border: 1px solid var(--border); font-family: var(--mono); }
+.tiles > div { background: var(--panel); padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
+.timeline { display: flex; height: 22px; } .timeline div { min-width: 1px; }
+
+/* Streamlit-Widgets im Terminal-Look */
+[data-testid="stWidgetLabel"] p, label { font-family: var(--mono) !important; font-size: 11px !important; color: var(--muted) !important; letter-spacing: .06em; }
+[data-baseweb="select"] > div, [data-baseweb="input"] > div, input { background: var(--panel) !important; border-color: var(--border) !important; color: var(--text) !important; font-family: var(--mono) !important; font-size: 12px !important; border-radius: 2px !important; }
+button[kind="pills"], button[kind="pillsActive"], [data-testid="stBaseButton-pills"], [data-testid="stBaseButton-pillsActive"],
+[data-testid="stBaseButton-segmented_control"], [data-testid="stBaseButton-segmented_controlActive"] {
+  font-family: var(--mono) !important; font-size: 12px !important; border-radius: 2px !important; background: var(--panel) !important; border: 1px solid var(--border) !important; color: #B8C2CF !important; }
+[data-testid="stBaseButton-pillsActive"], [data-testid="stBaseButton-segmented_controlActive"] { color: var(--accent) !important; border-color: var(--accent) !important; }
+
+.t-footer { font-family: var(--mono); font-size: 11px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 8px 24px; padding: 4px 2px 12px; }
+
+/* Handy: Panels stapeln (Streamlit-Spalten tun das unter 640 px selbst), Kopf kompakt */
+@media (max-width: 640px) {
+  .t-header { gap: 8px; padding: 8px 12px; }
+  .t-pills { margin-left: 0; }
+  .t-key { padding: 4px 7px; font-size: 11px; }
+  .kpi-v { font-size: 18px; }
+  .bar-row { grid-template-columns: 90px minmax(0, 1fr) 32px 60px; }
+  .block-container, [data-testid="stMainBlockContainer"] { padding: 0 8px 16px !important; }
+  .t-header, .t-tape { margin: 0 -8px; }
+}

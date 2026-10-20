@@ -1,0 +1,15 @@
+# Streamlit-Einstellungen für das SlimShady Terminal (terminal/app.py). Dunkles Theme nach docs/terminal/SPEC.md §2.
+[theme]
+base = "dark"
+primaryColor = "#FFB020"
+backgroundColor = "#07090C"
+secondaryBackgroundColor = "#0E1217"
+textColor = "#E3E8EF"
+font = "monospace"
+
+[client]
+toolbarMode = "viewer"
+showSidebarNavigation = false
+
+[browser]
+gatherUsageStats = false

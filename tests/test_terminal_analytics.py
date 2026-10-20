@@ -1,6 +1,7 @@
 """Journal-Berechnungen des Terminals (terminal/analytics.py, SPEC §3 und §5)."""
 
 import math
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -9,7 +10,7 @@ import yaml
 
 from terminal import analytics as A
 
-PARAMS = yaml.safe_load(open("config/params.yaml", encoding="utf-8"))
+PARAMS = yaml.safe_load((Path(__file__).resolve().parents[1] / "config" / "params.yaml").read_text(encoding="utf-8"))
 
 
 def _fills(rows):
@@ -219,6 +220,8 @@ def test_day_ledger_and_cells():
     assert led.iloc[0]["vol_chg"] == pytest.approx(1.2 / 1.1 * 100 - 100)
     assert led.iloc[0]["expires"] == idx[2] + pd.offsets.BDay(25)
     assert A.dd_cells(led, idx, window=5) == [False, False, True, True, False]
+    # Follow-Through Day am 3. Tag setzt den Zähler zurück (wie im Kern)
+    assert A.dd_cells(led, idx, window=5, reset_after=idx[2]) == [False, False, False, True, False]
 
 
 def test_funnel_and_diff():

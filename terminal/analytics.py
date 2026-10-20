@@ -245,6 +245,18 @@ def eight_week_hold_until(bars: pd.DataFrame | None, entry_date, entry_price: fl
     return pd.Timestamp(entry_date) + pd.Timedelta(weeks=hold_weeks)
 
 
+def consecutive_rises(s: pd.Series) -> int:
+    """Anzahl der letzten Werte in Folge, die jeweils über dem vorherigen liegen (C-06 Beschleunigung)."""
+    v = s.dropna().values
+    n = 0
+    for i in range(len(v) - 1, 0, -1):
+        if v[i] > v[i - 1]:
+            n += 1
+        else:
+            break
+    return n
+
+
 def r_multiple(return_pct: float, stop_pct: float = 8.0) -> float:
     return return_pct / stop_pct if pd.notna(return_pct) and stop_pct else np.nan
 
@@ -651,13 +663,24 @@ def day_ledger(index_bars: pd.DataFrame, decline_pct: float = 0.2, stall_max_gai
     return pd.DataFrame(rows, columns=["date", "type", "pct", "vol_chg", "expires"])
 
 
-def dd_cells(ledger: pd.DataFrame, index_dates: pd.DatetimeIndex, window: int = 25,
-             count_stall: bool = True) -> list[bool]:
-    """Kästchenleiste: für jeden der letzten `window` Handelstage, ob er zählt."""
-    last = index_dates[-window:]
+def counting_days(ledger: pd.DataFrame, index_dates: pd.DatetimeIndex, window: int = 25, count_stall: bool = True,
+                  reset_after=None) -> pd.DataFrame:
+    """Tage, die heute im Zähler stehen: im Fenster der letzten `window` Handelstage und – wie im Kern –
+    erst nach dem letzten Follow-Through Day (der den Zähler aller Indizes auf null setzt)."""
+    if ledger is None or ledger.empty:
+        return ledger
     types = {"Distribution"} | ({"Stall Day"} if count_stall else set())
-    hits = set(ledger.loc[ledger["type"].isin(types), "date"]) if len(ledger) else set()
-    return [d in hits for d in last]
+    m = ledger["type"].isin(types) & (ledger["date"] >= index_dates[-window:][0])
+    if reset_after is not None:
+        m &= ledger["date"] > pd.Timestamp(reset_after)
+    return ledger[m]
+
+
+def dd_cells(ledger: pd.DataFrame, index_dates: pd.DatetimeIndex, window: int = 25,
+             count_stall: bool = True, reset_after=None) -> list[bool]:
+    """Kästchenleiste: für jeden der letzten `window` Handelstage, ob er zählt."""
+    hits = set(counting_days(ledger, index_dates, window, count_stall, reset_after)["date"]) if len(ledger) else set()
+    return [d in hits for d in index_dates[-window:]]
 
 
 def ftd_info(events: list[dict], today: pd.Timestamp, index_dates: pd.DatetimeIndex) -> dict | None:
@@ -735,16 +758,17 @@ def funnel(run: pd.DataFrame, universe_size: int | None) -> list[tuple[str, int 
     """Trichter: (Stufe, Anzahl oder None = nicht gespeichert, Beschreibung)."""
     if run is None or run.empty:
         return []
-    def ok(row, keys):
-        ch = row.get("checks") or {}
-        return all(ch.get(k) is True for k in keys)
-    ca = run.apply(lambda r: ok(r, ["C-02", "A-01", "A-05"]), axis=1)
-    base = run["base_type"].notna() & run.apply(lambda r: (r.get("checks") or {}).get("B-02") is True, axis=1)
+    keys = ["C-02", "A-01", "A-05"]
+    checks = run["checks"].map(lambda c: c if isinstance(c, dict) else {})
+    ca = checks.map(lambda ch: not any(ch.get(k) is False for k in keys))          # nicht verfehlt
+    no_data = checks.map(lambda ch: any(ch.get(k) is None for k in keys)) & ca
+    base = run["base_type"].notna() & checks.map(lambda ch: ch.get("B-02") is True)
     ab = run["tier"].isin(["A", "B"])
     return [("0 UNIVERSUM", universe_size, "aktive US-Aktien (Alpaca)"),
             ("1 LIQUIDITÄT", None, "Preis ≥ $15, Ø-Vol ≥ 300 Tsd. – wird vom Kern nicht gespeichert"),
             ("2 RS ≥ 80", len(run), "L-01 (im Screen gespeichert)"),
-            ("3 C + A", int(ca.sum()), "C-02, A-01, A-05 erfüllt"),
+            ("3 C + A", int(ca.sum()), "C-02, A-01, A-05 nicht verfehlt"
+             + (f" · davon {int(no_data.sum())} ohne Daten" if no_data.any() else "")),
             ("4 BASE", int((ca & base).sum()), "gültiges Muster"),
             ("5 TIER A/B", int(ab.sum()), "Watchlist"),
             ("6 KAUFKANDIDAT", int(run["buy_candidate"].sum()) if "buy_candidate" in run else 0,

@@ -49,10 +49,12 @@ def root() -> str:
 
 # --------------------------------------------------------------------------- Screening-Läufe
 def _decode(df: pd.DataFrame) -> pd.DataFrame:
+    """JSON-Textspalten (checks, fund_metrics, must_failed …) zurück in Listen/Dicts. Unabhängig vom
+    Spaltentyp: neuere pandas-Versionen liefern Text als 'str' statt 'object'."""
     for c in df.columns:
-        if df[c].dtype == object and len(df) and isinstance(df[c].iloc[0], str) and df[c].iloc[0][:1] in "[{":
+        if len(df) and isinstance(df[c].iloc[0], str) and df[c].iloc[0][:1] in "[{":
             try:
-                df[c] = df[c].map(lambda v: json.loads(v) if isinstance(v, str) else v)
+                df[c] = df[c].map(lambda v: json.loads(v) if isinstance(v, str) else v).astype(object)
             except ValueError:
                 pass
     return df
@@ -371,6 +373,15 @@ def available_sources(root_dir: str) -> list[str]:
     if signals(root_dir):
         out.append("signal")
     return out
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def load_exchanges_safe(root_dir: str) -> dict[str, str]:
+    """Symbol -> Börse aus data/exchanges.json (leer, wenn nicht vorhanden)."""
+    try:
+        return store.load_exchanges()
+    except (OSError, ValueError):
+        return {}
 
 
 # --------------------------------------------------------------------------- Regeltexte, SEC

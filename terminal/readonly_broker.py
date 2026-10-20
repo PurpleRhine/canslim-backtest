@@ -70,6 +70,8 @@ class ReadOnlyAlpaca:
 
 
 def connect() -> ReadOnlyAlpaca | None:
+    if os.environ.get("TERMINAL_OFFLINE") == "1":      # Tests/Offline-Betrieb: Alpaca bewusst nicht ansprechen
+        return None
     env = _env()
     if not env["key"] or not env["secret"]:
         return None

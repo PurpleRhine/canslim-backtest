@@ -16,7 +16,10 @@ from canslim.config import data_dir
 
 def cache_dir() -> Path:
     p = data_dir() / "terminal_cache"
-    p.mkdir(parents=True, exist_ok=True)
+    try:
+        p.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
     return p
 
 
@@ -40,6 +43,11 @@ def read_series(name: str, key: str) -> pd.Series | None:
 
 
 def write_series(name: str, key: str, s: pd.Series) -> None:
-    s.rename("value").to_frame().to_parquet(_safe(f"{name}.parquet"))
-    with open(_safe(f"{name}.json"), "w", encoding="utf-8") as f:
-        json.dump({"key": key}, f)
+    """Schreibt in den Cache; scheitert das (z. B. Verzeichnis schreibgeschützt), rechnet das Terminal
+    beim nächsten Mal einfach neu – der Cache ist nur eine Abkürzung."""
+    try:
+        s.rename("value").to_frame().to_parquet(_safe(f"{name}.parquet"))
+        with open(_safe(f"{name}.json"), "w", encoding="utf-8") as f:
+            json.dump({"key": key}, f)
+    except OSError:
+        pass
