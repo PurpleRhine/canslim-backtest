@@ -145,12 +145,17 @@ def evaluate_exit(pos: Position, daily: pd.DataFrame, weekly: pd.DataFrame | Non
             warnings.append("SELL-01_largest_up_day")
         if today["volume"] >= since["volume"].max():
             warnings.append("SELL-02_heaviest_volume")
+    # BRK-05/06 sprechen vom WOCHENSCHLUSS: nur abgeschlossene Wochen (Label = Freitag <= heute).
+    # Die laufende Woche hätte sonst den Kurs vom Mittwoch als "Wochenschluss" und 3 Tage Volumen.
+    if weekly is not None:
+        weekly = weekly[weekly.index <= d]
     if weekly is not None and len(weekly) >= 11 and not in_hold:
         wk = weekly.iloc[-1]
         if pd.notna(wk.get("sma10w")) and wk["close"] < wk["sma10w"] and wk["volume"] > wk["avg_vol10w"]:
             if gain > 0:  # nach Lauf; im Verlust greift ohnehin der Stop
                 return "BRK-06_close_below_10w_on_volume", warnings
-        below = (weekly["close"] < weekly["sma10w"]).iloc[-9:]
-        if len(below) == 9 and below.iloc[:-1].all():
+        weeks = el.get("living_below_10w_weeks", 8)
+        below = (weekly["close"] < weekly["sma10w"]).iloc[-weeks:]
+        if len(below) == weeks and below.all():          # die letzten 8 Wochenschlüsse alle darunter
             return "BRK-05_living_below_10w", warnings
     return None, warnings

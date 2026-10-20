@@ -175,7 +175,7 @@ def run_backtest(bars: dict[str, pd.DataFrame], cfg: BacktestConfig,
                 if sym in positions or len(positions) + sum(o["side"] == "buy" for o in pending) >= n_max:
                     continue
                 day = ind[sym].loc[:d]
-                if len(day) and day.index[-1] == d and B.breakout_today(day.iloc[-1], pivot):
+                if len(day) and day.index[-1] == d and B.breakout_signal(day, pivot):
                     pending.append({"symbol": sym, "side": "buy", "value": equity / n_max * PYRAMID_TRANCHES[0],
                                     "pivot": pivot, "max_price": pivot * 1.05, "reason": "breakout"})
 

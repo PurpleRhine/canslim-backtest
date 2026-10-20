@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 import pandas as pd
 
 from canslim.config import P
-from canslim.screen.bases import breakout_today
+from canslim.screen.bases import breakout_signal
 from canslim.screen.technicals import weekly
 from canslim.trading.broker import Broker
 from canslim.trading.risk import (PYRAMID_TRANCHES, Position, evaluate_exit, initial_stop, max_positions,
@@ -122,7 +122,7 @@ def manage_day(pf: Portfolio, broker: Broker, market_state: str, daily: dict[str
         sym, pivot, ind = row.symbol, row.pivot, daily.get(row.symbol)
         if sym in pf.positions or sym in pf.pending_buys or ind is None or ind.empty or ind.index[-1] != today:
             continue
-        if not pd.notna(pivot) or not breakout_today(ind.iloc[-1], float(pivot)):
+        if not pd.notna(pivot) or not breakout_signal(ind, float(pivot)):
             continue
         close = float(ind["close"].iloc[-1])
         qty = math.floor(min(equity / n_max * PYRAMID_TRANCHES[0], cash) / close)

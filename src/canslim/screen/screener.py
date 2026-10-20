@@ -84,7 +84,7 @@ def screen_universe(as_of: pd.Timestamp, indicators: dict[str, pd.DataFrame], rs
             "vol_pct_vs_avg": round(float(last["vol_pct_vs_avg"]), 0) if pd.notna(last["vol_pct_vs_avg"]) else None,
             "base_type": base.base_type, "base_weeks": base.weeks, "base_depth_pct": base.depth_pct,
             "pivot": base.pivot, "pct_from_pivot": dist, "timing": timing,
-            "breakout_today": B.breakout_today(last, base.pivot) if base.found else False,
+            "breakout_today": B.breakout_signal(ind, base.pivot) if base.found else False,
             "tier": rr.tier, "score": rr.score, "incomplete": rr.incomplete,
             "must_failed": rr.must_failed, "must_missing": rr.must_missing,
             "should_passed": rr.should_passed, "should_failed": rr.should_failed,

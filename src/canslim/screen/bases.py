@@ -162,10 +162,19 @@ def timing_state(close: float, base: BaseResult) -> tuple[str, float | None]:
     return "deep_in_base", round(d, 1)
 
 
-def breakout_today(day: pd.Series, pivot: float) -> bool:
-    """BUY-02/03/04: Schluss über Pivot, max. 5 % darüber, Volumen >= +40 % über Ø."""
+def breakout_signal(ind: pd.DataFrame, pivot: float | None) -> bool:
+    """BUY-02/03/04 am letzten Tag von ind: Der Kurs KREUZT heute das Pivot (gestern Schluss <= Pivot,
+    heute Schluss darüber), höchstens 5 % darüber, Volumen >= +40 % über dem 50-Tage-Schnitt.
+
+    Ohne die Kreuzungs-Bedingung würde eine Aktie, die schon Tage zuvor mit schwachem Volumen
+    ausgebrochen ist (BUY-13: meiden), an jedem späteren Volumentag in der Kaufzone erneut auslösen.
+    Schlusskurs statt Intraday: mit Tagesdaten erkennbar ist nur der Schluss über dem Pivot; gekauft
+    wird zur nächsten Eröffnung mit Limit Pivot + 5 %."""
     ep = P("canslim_params", "entry", default={})
-    if pivot is None or np.isnan(day.get("vol_pct_vs_avg", np.nan)):
+    if pivot is None or pd.isna(pivot) or len(ind) < 2:
         return False
-    return bool(pivot < day["close"] <= pivot * (1 + ep.get("max_chase_above_pivot_pct", 5) / 100)
+    day, prev_close = ind.iloc[-1], float(ind["close"].iloc[-2])
+    if np.isnan(day.get("vol_pct_vs_avg", np.nan)):
+        return False
+    return bool(prev_close <= pivot < day["close"] <= pivot * (1 + ep.get("max_chase_above_pivot_pct", 5) / 100)
                 and day["vol_pct_vs_avg"] >= ep.get("breakout_volume_min_pct_above_avg", 40))
