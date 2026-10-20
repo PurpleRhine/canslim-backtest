@@ -4,6 +4,7 @@
     canslim daily    [--demo]
     canslim market   [--demo]
     canslim backtest [--demo] --start 2020-01-01 --end 2024-12-31
+    canslim check-bars [--symbols SPY,QQQ,AAPL] [--days 5]   (Alpaca-Tageskerzen vs. Minutenbalken)
 """
 
 from __future__ import annotations
@@ -23,6 +24,9 @@ def _date(s: str | None) -> date | None:
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="canslim")
     sub = ap.add_subparsers(dest="cmd", required=True)
+    cb = sub.add_parser("check-bars")
+    cb.add_argument("--symbols", default="SPY,QQQ,DIA,AAPL,NVDA")
+    cb.add_argument("--days", type=int, default=5)
     for name in ("screen", "daily", "market", "backtest"):
         p = sub.add_parser(name)
         p.add_argument("--demo", action="store_true", help="synthetische Daten, keine Keys nötig")
@@ -58,6 +62,19 @@ def main(argv: list[str] | None = None) -> None:
         bars = prov.get_bars(["SPY", "QQQ", "DIA"], end - pd.Timedelta(days=400), end)
         tl = compute_market_timeline({k: v for k, v in bars.items() if k in ("SPY", "QQQ", "DIA")})
         print(json.dumps(tl.summary(), indent=2, default=str))
+
+    elif args.cmd == "check-bars":
+        from canslim.config import load_secrets
+        from canslim.data.verify import check_bars
+
+        sec = load_secrets()
+        if not sec.has_alpaca:
+            raise SystemExit("Keine Alpaca-Keys in .env")
+        pd.set_option("display.width", 250)
+        pd.set_option("display.max_columns", 30)
+        for sym, df in check_bars(sec.alpaca_key, sec.alpaca_secret, args.symbols.split(","), args.days).items():
+            print(f"\n=== {sym}")
+            print(df.to_string(index=False) if not df.empty else "keine Daten")
 
     elif args.cmd == "backtest":
         from canslim.backtest.engine import BacktestConfig, run_backtest
