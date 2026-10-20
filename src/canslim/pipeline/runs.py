@@ -24,10 +24,12 @@ LOOKBACK_DAYS = 600  # genug für 52W-Hoch, 200-Tage-Linie, 65-Wochen-Base
 
 def make_price_provider(demo: bool = False) -> PriceProvider:
     s = load_secrets()
-    if demo or not s.has_alpaca:
-        if not demo:
-            log.warning("Keine Alpaca-Keys -> synthetische Daten (Demo-Modus)")
+    if demo:
         return SyntheticPriceProvider()
+    if not s.has_alpaca:
+        # Nie still auf Zufallsdaten ausweichen: sie würden unter echten Symbolen in data/bars landen.
+        raise SystemExit("Keine Alpaca-Keys in .env (ALPACA_API_KEY/ALPACA_SECRET_KEY). "
+                         "Für Testdaten --demo verwenden.")
     return AlpacaPriceProvider(s.alpaca_key, s.alpaca_secret, paper=s.alpaca_paper)
 
 
@@ -46,8 +48,9 @@ def _load_prices(provider: PriceProvider, as_of: date, symbols: list[str] | None
     idx = P("implementation", "market", "index_symbols", default=["SPY", "QQQ", "DIA"])
     syms = symbols or provider.list_symbols()
     bars = provider.get_bars(sorted(set(syms) | set(idx)), as_of - timedelta(days=LOOKBACK_DAYS * 1.5), as_of)
-    for s, b in bars.items():
-        store.save_bars(s, b)
+    if not isinstance(provider, SyntheticPriceProvider):  # Zufallsdaten nie als echte Kurse ablegen
+        for s, b in bars.items():
+            store.save_bars(s, b)
     return bars
 
 
