@@ -47,8 +47,9 @@ streamlit run dashboard/app.py # Dashboard
 
 `deploy/setup_hetzner.sh` richtet einen frischen Ubuntu-Server ein (Firewall, Tailscale, venv, systemd-Timer):
 
-- `canslim-screen.timer`: Mo + Do 17:30 New-York-Zeit (voller Screen)
-- `canslim-daily.timer`: Mo–Fr 17:45 New-York-Zeit (Marktzustand, Breakouts, Stops – ohne Claude)
+- `canslim-screen.timer`: Mo + Do 20:10 New-York-Zeit (voller Screen)
+- `canslim-daily.timer`: Mo–Fr 20:40 New-York-Zeit (Marktzustand, Positionen, Breakouts – ohne Claude)
+- Beide nach 20:00 New York: Alpacas Tagesvolumen enthält die Nachbörse, erst dann ist der Tag vollständig (Regelwerk §12).
 - `canslim-dashboard.service`: Streamlit, nur über die Tailscale-IP erreichbar
 
 ## Wichtige Verhaltensregeln

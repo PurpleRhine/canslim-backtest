@@ -670,6 +670,23 @@ canslim_params:
 | Mindestpreis | US-spezifisch ($15/$20) | Für Nicht-US-Märkte in Relation zur Liquidität neu festlegen | Kontext 2009/USA |
 | Climax „größte Wochen-Range“ | „seit Beginn des Laufs“ | Lauf-Beginn = Breakout-Datum der letzten 1st/2nd-stage-Base | Definitionsbedarf |
 
+### 12.1 Entscheidungen bei der Umsetzung (Stand 10/2026)
+
+| Thema | Buchstand | Umsetzung | Begründung |
+|---|---|---|---|
+| Mindestpreis | Nasdaq $15, NYSE $20, nie < $10 | **$15 für alle Börsen** (`implementation.universe.min_price_usd`, `null` = Buchwerte) | Die Börse sagt heute wenig über die Firma; Liquidität prüft das Dollarvolumen |
+| Preis für Preis-/Stückzahlfilter | – | damals gehandelter Kurs (`close_raw`, `volume_raw`), Charts/RS auf bereinigten Kursen | Split-bereinigte Kurse sind vor späteren Splits künstlich niedrig (NVIDIA 2016 < $1) |
+| Marktzustand zu Beginn | M-24: ohne FTD kein Bullenmarkt | Start in `correction`, Käufe erst nach FTD; Backtest warnt bei < 120 Tagen Vorlauf | konservativ, kein angenommener Aufwärtstrend |
+| „Uptrend under pressure“ | M-04: 4 DD in 2–3 Wochen können reichen | 4 DD im 25-Tage-Fenster → `uptrend_under_pressure`, keine Neukäufe | IBD-Begriff, nicht im Buch |
+| Stop bei bärischen Bedingungen | LOSS-03: 3–4 % | 4 % bei `uptrend_under_pressure`, 3 % bei `correction` (`implementation.exit`) | Buchspanne aufgeteilt |
+| Fehlende Daten bei MUST-Regeln | – | höchstens Tier C (auch IPOs mit < 4 Geschäftsjahren) | nicht geprüft ≠ erfüllt; A-10 (IPO-Regel) noch nicht umgesetzt |
+| Ungültiges Handle | §5.2: obere Hälfte, 8–12 %, ~20 % zu weit | Handle in der unteren Hälfte oder > 15 % tief → kein Handle, Pivot = Base-Hoch (`handle_invalid_depth_pct`); „über 10-Wochen-Linie“ bleibt SHOULD | nach steiler rechter Seite liegt die 10-Wochen-Linie oft genau am Handle-Tief |
+| Breakout erkennen | BUY-02: Kauf beim Kreuzen des Pivots (intraday) | Schluss heute über Pivot, gestern ≤ Pivot, Volumen ≥ +40 %; Kauf zur nächsten Eröffnung als Limit-Order Pivot + 5 % | mit Tagesdaten nur der Schluss erkennbar; Limit sichert BUY-04 |
+| Wochensignale (BRK-05/06) | „Wochenschluss“ | nur abgeschlossene Wochen | laufende Woche wäre ein Teil-Schluss mit Teil-Volumen |
+| Positionsgröße | PF-01: Anzahl Positionen, keine %-Größe | volle Position = Kapital / max. Positionen; Tranchen 50/30/20 % (Pyramiding) | Buch nennt nur Anzahl und „jeder Nachkauf kleiner“ |
+| Alpaca-Tageskerze | Regeln beziehen sich auf die reguläre Sitzung | geprüft mit `canslim check-bars`: **Preise = reguläre Sitzung, Volumen = ganzer Tag inkl. Vor-/Nachbörse** (Nachbörse bis 20:00 New York) | Läufe deshalb nach 20:00 New York, damit der Tag vollständig und mit der Historie vergleichbar ist; Nachbörsenvolumen nach Quartalszahlen fällt auf den Tag der Veröffentlichung |
+| Index-Volumen (M-01, M-21) | Volumen der Börse (NYSE bzw. Nasdaq gesamt) | **offen:** Volumen der ETFs SPY/QQQ/DIA | Alpaca liefert keine Indizes; ETF-Volumen hängt an Fondsflüssen, QQQ = Nasdaq-100 statt Composite. Vorschlag: Summe des Volumens aller Aktien einer Börse aus der Kursablage |
+
 **Was das Buch NICHT liefert:** exakte Formeln für EPS-, RS-, Composite-, SMR- und Acc/Dis-Rating (proprietär); konkrete Positionsgrößen in % des Kapitals (nur Anzahl Positionen und Pyramiding-Logik); Slippage- und Kommissionsmodelle; Regeln für Nicht-US-Märkte.
 
 ---

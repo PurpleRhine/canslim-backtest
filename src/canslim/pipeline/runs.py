@@ -12,7 +12,7 @@ from datetime import date, timedelta
 
 import pandas as pd
 
-from canslim.config import P, load_secrets
+from canslim.config import P, load_secrets, market_today
 from canslim.data import store
 from canslim.data.prices import AlpacaPriceProvider, PriceProvider, SyntheticPriceProvider
 from canslim.data.sync import sync_bars
@@ -56,7 +56,7 @@ def _load_prices(provider: PriceProvider, as_of: date, symbols: list[str] | None
 
 
 def full_screen(as_of: date | None = None, demo: bool = False, symbols: list[str] | None = None) -> pd.DataFrame:
-    as_of = as_of or date.today()
+    as_of = as_of or market_today()
     provider = make_price_provider(demo)
     fundamentals = None if demo else make_fundamentals()
     if symbols is None and fundamentals is not None:
@@ -115,7 +115,7 @@ def daily_check(as_of: date | None = None, demo: bool = False) -> dict:
     from canslim.trading.broker import SignalsOnlyBroker
     from canslim.trading.manager import Portfolio, manage_day
 
-    as_of = as_of or date.today()
+    as_of = as_of or market_today()
     latest = store.latest_run()
     watch = None if latest is None else latest[0]
     pf = Portfolio() if demo else store.load_portfolio()
