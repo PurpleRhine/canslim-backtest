@@ -168,6 +168,8 @@ def quarterly_series(frame: pd.DataFrame, metric: str, as_of: pd.Timestamp | Non
                 "known_since": max(r.known_since, *(v["known_since"] for v in inside)),
                 "derived": True,
             }
+    if not rows:  # z. B. nur Jahreswerte (20-F-Filer) -> keine Quartale
+        return pd.DataFrame(columns=["value", "known_since", "derived"])
     out = pd.DataFrame.from_dict(rows, orient="index").sort_index()
     out.index.name = "end"
     return out

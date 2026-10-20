@@ -41,6 +41,13 @@ class EdgarFundamentals:
         f = self.frame(symbol)
         if f is None or f.empty:
             return None
+        try:
+            return self._evaluate(symbol, f, as_of)
+        except Exception:  # noqa: BLE001 – ungewöhnliche XBRL-Daten einer Firma dürfen den Lauf nicht stoppen
+            log.warning("EDGAR-Auswertung %s fehlgeschlagen -> C/A fehlen", symbol, exc_info=True)
+            return None
+
+    def _evaluate(self, symbol: str, f: pd.DataFrame, as_of: pd.Timestamp) -> FundamentalResult:
         eps_q = quarterly_series(f, "eps_diluted", as_of)["value"]
         rev_q = quarterly_series(f, "revenue", as_of)["value"]
         eps_y = annual_series(f, "eps_diluted", as_of)["value"]
