@@ -16,6 +16,8 @@ from datetime import date
 
 import pandas as pd
 
+from canslim.config import market_today
+
 
 def _date(s: str | None) -> date | None:
     return date.fromisoformat(s) if s else None
@@ -58,7 +60,7 @@ def main(argv: list[str] | None = None) -> None:
         from canslim.pipeline.runs import make_price_provider
 
         prov = make_price_provider(args.demo)
-        end = _date(args.date) or date.today()
+        end = _date(args.date) or market_today()
         bars = prov.get_bars(["SPY", "QQQ", "DIA"], end - pd.Timedelta(days=400), end)
         tl = compute_market_timeline({k: v for k, v in bars.items() if k in ("SPY", "QQQ", "DIA")})
         print(json.dumps(tl.summary(), indent=2, default=str))

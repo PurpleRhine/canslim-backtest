@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from datetime import date, datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import yaml
 
@@ -48,6 +50,13 @@ def load_secrets() -> Secrets:
         sec_user_agent=os.getenv("SEC_USER_AGENT") or None,
         anthropic_key=os.getenv("ANTHROPIC_API_KEY") or None,
     )
+
+
+def market_today(now: datetime | None = None) -> date:
+    """Aktueller Handelstag nach New-York-Zeit. Der Server läuft in UTC; die Läufe nach 20:00 New York
+    liegen dort schon am nächsten Kalendertag, date.today() wäre also der falsche Tag."""
+    now = now or datetime.now(timezone.utc)
+    return now.astimezone(ZoneInfo("America/New_York")).date()
 
 
 def data_dir() -> Path:

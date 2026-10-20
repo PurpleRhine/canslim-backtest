@@ -4,15 +4,20 @@ Die Regeln im Buch beziehen sich auf die reguläre Sitzung (9:30-16:00 New York)
 und Breakouts auf deren Volumen, Pivot und Stops auf deren Hoch/Tief. Enthält der Alpaca-Tagesbalken
 auch Vor- und Nachbörse, wären Volumen, Hoch und Tief verfälscht. Verglichen wird deshalb der
 Tagesbalken (unbereinigt) mit denselben Tagen, zusammengesetzt aus Minutenbalken:
-    rth = nur 9:30-16:00, ext = 4:00-20:00 (inkl. Vor-/Nachbörse).
+    rth = 9:30-16:00 inkl. der Minute 16:00 (Schlussauktion), ext = 4:00-20:00 (inkl. Vor-/Nachbörse).
+Dazu die Volumenanteile von Vorbörse (pre) und Nachbörse (post) am Tagesvolumen.
+
+Ergebnis des ersten Laufs (10/2026, SIP): Preise = reguläre Sitzung, Volumen = ganzer Tag inkl.
+Vor- und Nachbörse (siehe Regelwerk §12).
 """
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 
 import pandas as pd
 
+from canslim.config import market_today
 from canslim.data.prices import _bars_end
 
 NY = "America/New_York"
@@ -25,7 +30,9 @@ def aggregate_minutes(minutes: pd.DataFrame) -> dict[str, pd.DataFrame]:
     m["day"] = m["ts"].dt.tz_localize(None).dt.normalize()
     tod = m["ts"].dt.hour * 60 + m["ts"].dt.minute
     out = {}
-    for name, mask in (("rth", (tod >= 9 * 60 + 30) & (tod < 16 * 60)), ("ext", tod >= 0)):
+    segments = (("rth", (tod >= 9 * 60 + 30) & (tod <= 16 * 60)), ("ext", tod >= 0),
+                ("pre", tod < 9 * 60 + 30), ("post", tod > 16 * 60))
+    for name, mask in segments:
         g = m[mask].sort_values("ts").groupby("day")
         out[name] = pd.DataFrame({"open": g["o"].first(), "high": g["h"].max(), "low": g["l"].min(),
                                   "close": g["c"].last(), "volume": g["v"].sum()})
@@ -37,8 +44,13 @@ def compare(daily: pd.DataFrame, agg: dict[str, pd.DataFrame]) -> pd.DataFrame:
     rows = []
     for day, d in daily.iterrows():
         row = {"day": day.date().isoformat(), "volume_daily": int(d["volume"])}
-        for name, a in agg.items():
-            if day not in a.index:
+        for name in ("pre", "post"):
+            seg = agg.get(name)
+            vol = float(seg.loc[day, "volume"]) if seg is not None and day in seg.index else 0.0
+            row[f"{name}_share_%"] = round(vol / d["volume"] * 100, 2)
+        for name in ("rth", "ext"):
+            a = agg.get(name)
+            if a is None or day not in a.index:
                 continue
             x = a.loc[day]
             for col in ("open", "high", "low", "close"):
@@ -55,8 +67,9 @@ def check_bars(api_key: str, secret_key: str, symbols: list[str], days: int = 5,
     from alpaca.data.timeframe import TimeFrame
 
     client = StockHistoricalDataClient(api_key, secret_key, raw_data=True)
-    end = _bars_end(date.today())
-    start = datetime.combine(date.today() - timedelta(days=days + 4), datetime.min.time())
+    today = market_today()
+    end = _bars_end(today)
+    start = datetime.combine(today - timedelta(days=days + 4), datetime.min.time())
     fd = DataFeed.SIP if feed == "sip" else DataFeed.IEX
 
     def get(tf):

@@ -79,3 +79,14 @@ def test_bars_from_raw_alpaca_response():
     assert list(df.columns) == ["open", "high", "low", "close", "volume"]
     assert list(df.index) == [pd.Timestamp("2026-10-19"), pd.Timestamp("2026-10-20")]
     assert df["close"].tolist() == [1.5, 2.0]
+
+
+def test_market_today_uses_new_york_date():
+    from datetime import date, datetime, timezone
+
+    from canslim.config import market_today
+
+    # 20:40 New York (Sommerzeit) = 00:40 UTC am Folgetag -> Handelstag ist noch der 20.10.
+    assert market_today(datetime(2026, 10, 21, 0, 40, tzinfo=timezone.utc)) == date(2026, 10, 20)
+    # Winterzeit: 20:40 New York = 01:40 UTC
+    assert market_today(datetime(2026, 12, 3, 1, 40, tzinfo=timezone.utc)) == date(2026, 12, 2)

@@ -224,7 +224,7 @@ implementation:
     use_batch_api: true
   schedule:
     timezone: "America/New_York"
-    daily_run_time: "17:30"
+    daily_run_time: "20:40"                # nach Ende der Nachbörse (Tagesvolumen vollständig)
     full_screen_days: ["MON", "THU"]
   trading:
     mode: "signals_only"                   # signals_only | paper | live
