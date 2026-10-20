@@ -11,13 +11,39 @@ Volumen (SIP) liefern, beim ersten echten Lauf prüfen (feed="sip").
 
 from __future__ import annotations
 
+import re
 from datetime import date, datetime
 from typing import Protocol
 
 import numpy as np
 import pandas as pd
 
-from canslim.data import BAR_COLUMNS
+from canslim.data import BAR_COLUMNS, RAW_COLUMNS
+
+
+# Namensmuster von ETFs, ETNs, gehebelten Produkten und Fonds. Sie würden das RS-Ranking verzerren
+# (RS vergleicht Aktien mit Aktien). "Trust" fehlt bewusst (REITs, Banken), ebenso "Ultra" allein.
+FUND_NAME_PATTERN = re.compile(
+    r"\b(ETF|ETN|ETP|Fund|iShares|SPDR|ProShares|Direxion|WisdomTree|GraniteShares|Leveraged|Inverse|"
+    r"UltraPro|UltraShort|[1-3]X|-[1-3]X)\b", re.IGNORECASE)
+
+
+def looks_like_fund(name: str | None) -> bool:
+    return bool(name and FUND_NAME_PATTERN.search(name))
+
+
+def filter_assets(assets: list[dict]) -> dict[str, str]:
+    """Alpaca-Assets (Rohdaten) -> {Symbol: Börse}.
+
+    ARCA, BATS u. a. fehlen bewusst: dort sind fast nur ETFs gelistet. ETFs an NYSE/NASDAQ werden
+    über den Namen erkannt; full_screen gleicht zusätzlich mit der SEC-Tickerliste ab."""
+    ok_exchanges = {"NYSE", "NASDAQ", "AMEX"}
+    return {
+        a["symbol"]: a["exchange"]
+        for a in assets
+        if a.get("tradable") and a.get("exchange") in ok_exchanges
+        and "." not in a["symbol"] and not looks_like_fund(a.get("name"))
+    }
 
 
 class PriceProvider(Protocol):
@@ -37,44 +63,60 @@ class AlpacaPriceProvider:
         self._data = StockHistoricalDataClient(api_key, secret_key)
         self._trading = TradingClient(api_key, secret_key, paper=paper)
         self._feed = feed
+        self._keys = (api_key, secret_key, paper)
+        self._exchanges: dict[str, str] = {}
+
+    def exchanges(self) -> dict[str, str]:
+        """Symbol -> Börse (NYSE, NASDAQ, ...), gefüllt durch list_symbols()."""
+        return dict(self._exchanges)
 
     def list_symbols(self) -> list[str]:
-        """Aktive, handelbare US-Aktien (NYSE, NASDAQ, AMEX). ETFs werden später per Filter entfernt."""
+        """Aktive, handelbare US-Aktien an NYSE, NASDAQ, AMEX – ohne ETFs/ETNs/Fonds (filter_assets).
+
+        Rohdaten statt alpaca-py-Modelle: Die Bibliothek bricht bei unbekannten Börsen-Codes ab
+        (z. B. TXSE, Texas Stock Exchange, ab 2026), obwohl wir diese Titel ohnehin nicht brauchen."""
+        from alpaca.trading.client import TradingClient
         from alpaca.trading.enums import AssetClass, AssetStatus
         from alpaca.trading.requests import GetAssetsRequest
 
-        assets = self._trading.get_all_assets(
+        raw_client = TradingClient(self._keys[0], self._keys[1], paper=self._keys[2], raw_data=True)
+        assets = raw_client.get_all_assets(
             GetAssetsRequest(status=AssetStatus.ACTIVE, asset_class=AssetClass.US_EQUITY)
         )
-        ok_exchanges = {"NYSE", "NASDAQ", "AMEX", "ARCA", "BATS"}
-        return sorted(
-            a.symbol
-            for a in assets
-            if a.tradable and str(getattr(a.exchange, "value", a.exchange)) in ok_exchanges and "." not in a.symbol
-        )
+        self._exchanges = filter_assets(assets)
+        return sorted(self._exchanges)
 
     def get_bars(self, symbols: list[str], start: date, end: date, chunk: int = 200) -> dict[str, pd.DataFrame]:
         from alpaca.data.enums import Adjustment, DataFeed
         from alpaca.data.requests import StockBarsRequest
         from alpaca.data.timeframe import TimeFrame
 
-        out: dict[str, pd.DataFrame] = {}
-        for i in range(0, len(symbols), chunk):
+        def fetch(syms: list[str], adjustment) -> dict[str, pd.DataFrame]:
             req = StockBarsRequest(
-                symbol_or_symbols=symbols[i : i + chunk],
+                symbol_or_symbols=syms,
                 timeframe=TimeFrame.Day,
                 start=datetime.combine(start, datetime.min.time()),
                 end=datetime.combine(end, datetime.min.time()),
-                adjustment=Adjustment.ALL,
+                adjustment=adjustment,
                 feed=DataFeed.SIP if self._feed == "sip" else DataFeed.IEX,
             )
             df = self._data.get_stock_bars(req).df
-            if df.empty:
-                continue
-            for sym, g in df.groupby(level=0):
+            res = {}
+            for sym, g in ([] if df.empty else df.groupby(level=0)):
                 g = g.droplevel(0)
                 g.index = pd.to_datetime(g.index).tz_localize(None).normalize()
-                out[str(sym)] = g[BAR_COLUMNS].astype(float)
+                res[str(sym)] = g[BAR_COLUMNS].astype(float)
+            return res
+
+        out: dict[str, pd.DataFrame] = {}
+        for i in range(0, len(symbols), chunk):
+            syms = symbols[i : i + chunk]
+            adj, raw = fetch(syms, Adjustment.ALL), fetch(syms, Adjustment.RAW)
+            for sym, g in adj.items():
+                if sym in raw:
+                    r = raw[sym][["close", "volume"]].set_axis(RAW_COLUMNS, axis=1)
+                    g = g.join(r)
+                out[sym] = g
         return out
 
     def trading_days(self, start: date, end: date) -> list[date]:

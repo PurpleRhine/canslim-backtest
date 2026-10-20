@@ -26,6 +26,10 @@ def add_indicators(bars: pd.DataFrame, avg_vol_days: int | None = None) -> pd.Da
     df["avg_vol"] = df["volume"].rolling(avg_vol_days, min_periods=avg_vol_days).mean().shift(1)
     df["vol_pct_vs_avg"] = (df["volume"] / df["avg_vol"] - 1) * 100
     df["dollar_vol_avg"] = (c * df["volume"]).rolling(50, min_periods=50).mean()
+    # Für Preis- und Stückzahl-Filter: damals gehandelte Werte (siehe canslim.data.RAW_COLUMNS)
+    df["price_raw"] = df["close_raw"] if "close_raw" in df else c
+    vol_raw = df["volume_raw"] if "volume_raw" in df else df["volume"]
+    df["avg_vol_shares"] = vol_raw.rolling(avg_vol_days, min_periods=avg_vol_days).mean().shift(1)
     df["high_52w"] = df["high"].rolling(252, min_periods=120).max()
     df["pct_off_high"] = (c / df["high_52w"] - 1) * 100
     df["daily_pct"] = c.pct_change() * 100

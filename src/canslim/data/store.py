@@ -9,7 +9,7 @@ from pathlib import Path
 import pandas as pd
 
 from canslim.config import data_dir
-from canslim.data import BAR_COLUMNS
+from canslim.data import BAR_COLUMNS, RAW_COLUMNS
 
 # Spalten mit Listen/Dicts werden als JSON-Text gespeichert (Parquet-kompatibel)
 JSON_COLUMNS = ["must_failed", "must_missing", "should_passed", "should_failed", "warnings",
@@ -23,7 +23,7 @@ def _bars_dir() -> Path:
 
 
 def save_bars(symbol: str, df: pd.DataFrame) -> None:
-    df[BAR_COLUMNS].to_parquet(_bars_dir() / f"{symbol}.parquet")
+    df[BAR_COLUMNS + [c for c in RAW_COLUMNS if c in df]].to_parquet(_bars_dir() / f"{symbol}.parquet")
 
 
 def load_bars(symbol: str) -> pd.DataFrame | None:
@@ -39,6 +39,19 @@ def load_all_bars(symbols: list[str] | None = None) -> dict[str, pd.DataFrame]:
         if symbols is None or sym in symbols:
             out[sym] = pd.read_parquet(f)
     return out
+
+
+def save_exchanges(exchanges: dict[str, str]) -> None:
+    """Symbol -> Börse; wird beim Screening gespeichert und vom Backtest wiederverwendet."""
+    if exchanges:
+        f = data_dir() / "exchanges.json"
+        old = json.loads(f.read_text()) if f.exists() else {}
+        f.write_text(json.dumps({**old, **exchanges}, indent=0, sort_keys=True))
+
+
+def load_exchanges() -> dict[str, str]:
+    f = data_dir() / "exchanges.json"
+    return json.loads(f.read_text()) if f.exists() else {}
 
 
 def runs_dir() -> Path:

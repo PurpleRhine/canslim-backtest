@@ -193,7 +193,11 @@ implementation:
     ftd_min_gain_pct: 1.7                  # ⚠ Buch: "deutlich", > ~1.5 %
     stall_max_gain_pct: 0.2                # Stall Day: Anstieg <= 0.2 % bei höherem Volumen
     rally_low_lookback_days: 30
+    initial_state: "correction"            # Startzustand vor dem ersten Datentag: erst ein FTD erlaubt Käufe (M-24)
+    warmup_days: 120                       # Handelstage Index-Historie vor Backtest-Start (sonst Warnung)
   universe:
+    min_price_usd: 15                      # ein Mindestpreis für alle Börsen (Buch: Nasdaq 15 / NYSE 20, nie < 10);
+                                           # null -> Buchwerte je Börse. Geprüft am damals gehandelten Kurs.
     min_avg_dollar_volume: 5000000         # USD/Tag (Ø 50 Tage)
     min_avg_volume_shares: 300000
   technicals:
@@ -207,6 +211,10 @@ implementation:
   ranking:
     near_pivot_max_pct: 5.0
     building_base_max_below_pivot_pct: 15.0
+    allow_missing_must: false              # false: fehlt ein MUST-Wert (z. B. C/A ohne EDGAR), max. Tier C
+  exit:
+    tight_stop_pct_under_pressure: 4       # LOSS-03 (3–4 %): Stop-Abstand bei uptrend_under_pressure
+    tight_stop_pct_correction: 3           # LOSS-03 / M-41: Stop-Abstand bei correction
   llm:
     enabled: false                         # erst einschalten, wenn API-Key gesetzt
     cheap_model: "claude-haiku-5-5"

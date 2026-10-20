@@ -20,6 +20,10 @@ class EdgarFundamentals:
         self._ciks = client.ticker_map()
         self._frames: dict[str, pd.DataFrame | None] = {}
 
+    def has_symbol(self, symbol: str) -> bool:
+        """Firma reicht Berichte bei der SEC ein (ETFs und die meisten Fonds tun das nicht)."""
+        return symbol.upper().replace(".", "-") in self._ciks
+
     def frame(self, symbol: str) -> pd.DataFrame | None:
         if symbol not in self._frames:
             cik = self._ciks.get(symbol.upper().replace(".", "-"))
@@ -37,6 +41,13 @@ class EdgarFundamentals:
         f = self.frame(symbol)
         if f is None or f.empty:
             return None
+        try:
+            return self._evaluate(symbol, f, as_of)
+        except Exception:  # noqa: BLE001 – ungewöhnliche XBRL-Daten einer Firma dürfen den Lauf nicht stoppen
+            log.warning("EDGAR-Auswertung %s fehlgeschlagen -> C/A fehlen", symbol, exc_info=True)
+            return None
+
+    def _evaluate(self, symbol: str, f: pd.DataFrame, as_of: pd.Timestamp) -> FundamentalResult:
         eps_q = quarterly_series(f, "eps_diluted", as_of)["value"]
         rev_q = quarterly_series(f, "revenue", as_of)["value"]
         eps_y = annual_series(f, "eps_diluted", as_of)["value"]

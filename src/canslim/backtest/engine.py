@@ -6,8 +6,8 @@ Ablauf je Handelstag t:
     3. Nach Börsenschluss t (nur Daten <= t):
          - Marktzustand
          - an Screening-Tagen (Standard Mo + Do): Watchlist neu aufbauen
-         - Watchlist: Breakout heute? -> Kauforder für t+1 (nur wenn Markt != correction)
-         - Positionen: Exit-Signale -> Verkaufsorder für t+1; Pyramiding
+         - Watchlist: Breakout heute? -> Kauforder für t+1 (nur im confirmed_uptrend, BUY-01)
+         - Positionen: Exit-Signale -> Verkaufsorder für t+1; Pyramiding (nur im confirmed_uptrend)
 Fundamentaldaten kommen über fundamentals_fn(symbol, as_of), die nur Werte mit filed <= as_of
 liefern darf (siehe data/edgar.py).
 
@@ -19,17 +19,21 @@ Bekannte Grenzen (bitte im Kopf behalten):
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 
 import numpy as np
 import pandas as pd
 
+from canslim.config import P
 from canslim.market.direction import compute_market_timeline
 from canslim.screen import bases as B
 from canslim.screen.screener import FundamentalsFn, screen_universe
 from canslim.screen.technicals import add_indicators, rs_line, rs_ratings, weekly
 from canslim.trading.risk import (PYRAMID_TRANCHES, Position, evaluate_exit, initial_stop,
                                   max_positions, pyramid_signal)
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -41,6 +45,7 @@ class BacktestConfig:
     slippage_bps: float = 10.0
     index_symbols: tuple[str, ...] = ("SPY", "QQQ", "DIA")
     min_tier: tuple[str, ...] = ("A", "B")
+    allow_missing_must: bool = False             # True nur für Demo-Läufe ohne Fundamentaldaten
 
 
 @dataclass
@@ -75,10 +80,15 @@ class BacktestResult:
 
 
 def run_backtest(bars: dict[str, pd.DataFrame], cfg: BacktestConfig,
-                 fundamentals_fn: FundamentalsFn | None = None) -> BacktestResult:
+                 fundamentals_fn: FundamentalsFn | None = None,
+                 exchanges: dict[str, str] | None = None) -> BacktestResult:
     idx_syms = [s for s in cfg.index_symbols if s in bars]
     if not idx_syms:
         raise ValueError("Mindestens ein Index-Proxy (z. B. SPY) wird benötigt.")
+    warmup = P("implementation", "market", "warmup_days", default=120)
+    if len(bars[idx_syms[0]].loc[: cfg.start]) < warmup:
+        log.warning("Weniger als %d Handelstage Index-Historie vor %s: Marktzustand startet in "
+                    "'correction' und braucht erst einen FTD.", warmup, cfg.start.date())
     stocks = {s: b for s, b in bars.items() if s not in idx_syms}
     market = compute_market_timeline({s: bars[s] for s in idx_syms})
     ind = {s: add_indicators(b) for s, b in stocks.items()}
@@ -121,7 +131,7 @@ def run_backtest(bars: dict[str, pd.DataFrame], cfg: BacktestConfig,
                     p.adds += 1
                 else:
                     positions[sym] = Position(sym, d, fill, qty, pivot=o.get("pivot"),
-                                              stop=initial_stop(fill, o.get("bear", False)))
+                                              stop=initial_stop(fill))
                     open_trade[sym] = {"symbol": sym, "entry_date": d, "first_fill": fill, "reason_in": o["reason"]}
             else:
                 p = positions.pop(sym, None)
@@ -146,36 +156,37 @@ def run_backtest(bars: dict[str, pd.DataFrame], cfg: BacktestConfig,
 
         # ---------- 3. Nach Schluss
         state = market.state_on(d).value
-        bear = state == "correction"
+        confirmed = state == "confirmed_uptrend"
         equity = cash + sum(p.shares * px(s, d, "close") for s, p in positions.items()
                             if not np.isnan(px(s, d, "close")))
         equity_curve[d] = equity
 
         if d.weekday() in cfg.screen_weekdays:
-            res = screen_universe(d, ind, rs, state, fundamentals_fn, rsl)
+            res = screen_universe(d, ind, rs, state, fundamentals_fn, rsl, exchanges,
+                                  allow_missing_must=cfg.allow_missing_must)
             screens[d] = res
             watch = {} if res.empty else {
                 r.symbol: r.pivot for r in res.itertuples()
                 if r.tier in cfg.min_tier and r.timing in ("near_pivot", "building") and r.pivot}
 
         n_max = max_positions(equity)
-        if not bear:
+        if confirmed:                                       # BUY-01, M-06
             for sym, pivot in watch.items():
                 if sym in positions or len(positions) + sum(o["side"] == "buy" for o in pending) >= n_max:
                     continue
                 day = ind[sym].loc[:d]
                 if len(day) and day.index[-1] == d and B.breakout_today(day.iloc[-1], pivot):
                     pending.append({"symbol": sym, "side": "buy", "value": equity / n_max * PYRAMID_TRANCHES[0],
-                                    "pivot": pivot, "max_price": pivot * 1.05, "reason": "breakout", "bear": bear})
+                                    "pivot": pivot, "max_price": pivot * 1.05, "reason": "breakout"})
 
         for sym, p in positions.items():
             day = ind[sym].loc[:d]
             if not len(day) or day.index[-1] != d:
                 continue
-            reason, _ = evaluate_exit(p, day, weekly(day[["open", "high", "low", "close", "volume"]]), bear=bear)
+            reason, _ = evaluate_exit(p, day, weekly(day[["open", "high", "low", "close", "volume"]]), state)
             if reason:
                 pending.append({"symbol": sym, "side": "sell", "reason": reason})
-            elif not bear and pyramid_signal(p, float(day["close"].iloc[-1])):
+            elif confirmed and pyramid_signal(p, float(day["close"].iloc[-1])):
                 tranche = PYRAMID_TRANCHES[min(p.adds + 1, len(PYRAMID_TRANCHES) - 1)]
                 pending.append({"symbol": sym, "side": "buy", "value": equity / n_max * tranche,
                                 "pivot": p.pivot, "max_price": (p.pivot or p.entry_price) * 1.05,

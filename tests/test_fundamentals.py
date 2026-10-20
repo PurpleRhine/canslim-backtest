@@ -53,3 +53,20 @@ def test_point_in_time_hides_unfiled_quarter_and_derives_q4():
     assert pd.Timestamp("2023-12-31") not in before.index          # Q4 noch nicht bekannt
     assert after.loc[pd.Timestamp("2023-12-31"), "value"] == 2.0     # 5 - 3
     assert bool(after.loc[pd.Timestamp("2023-12-31"), "derived"])
+
+
+def test_only_annual_values_give_empty_quarterly_series():
+    # 20-F-Filer: nur Jahreswerte -> leere Quartalsreihe mit Spalten statt KeyError
+    f = pd.DataFrame([{"metric": "eps_diluted", "tag": "t", "prio": 0, "start": pd.Timestamp("2024-01-01"),
+                       "end": pd.Timestamp("2024-12-31"), "days": 365, "value": 5.0,
+                       "filed": pd.Timestamp("2025-03-01"), "form": "20-F", "fy": None, "fp": None}])
+    q = quarterly_series(f, "eps_diluted", pd.Timestamp("2025-06-01"))
+    assert q.empty and "value" in q.columns
+
+
+def test_broken_company_data_does_not_stop_the_run(monkeypatch):
+    from canslim.pipeline.fundamentals_source import EdgarFundamentals
+
+    src = EdgarFundamentals.__new__(EdgarFundamentals)
+    src._frames = {"BAD": pd.DataFrame({"metric": ["eps_diluted"]})}   # kaputte Struktur
+    assert src("BAD", pd.Timestamp("2025-01-01")) is None

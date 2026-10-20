@@ -4,6 +4,7 @@ damit beide exakt dieselbe Logik verwenden.
 
 from __future__ import annotations
 
+import logging
 from typing import Callable
 
 import pandas as pd
@@ -15,27 +16,36 @@ from canslim.screen.ranking import is_buy_candidate, rank
 from canslim.screen.technicals import weekly
 from canslim.screen.universe import universe_filter
 
+log = logging.getLogger(__name__)
+
 # Signatur: (symbol, as_of) -> FundamentalResult | None   (point-in-time!)
 FundamentalsFn = Callable[[str, pd.Timestamp], FundamentalResult | None]
 
 
 def screen_universe(as_of: pd.Timestamp, indicators: dict[str, pd.DataFrame], rs: pd.DataFrame,
                     market_state: str, fundamentals_fn: FundamentalsFn | None = None,
-                    rs_lines: dict[str, pd.DataFrame] | None = None) -> pd.DataFrame:
+                    rs_lines: dict[str, pd.DataFrame] | None = None,
+                    exchanges: dict[str, str] | None = None,
+                    allow_missing_must: bool | None = None) -> pd.DataFrame:
     """indicators: je Symbol Indikator-DataFrame (technicals.add_indicators), ungeschnitten.
-    rs: RS-Ratings (Datum x Symbol). Es wird strikt nur auf Daten <= as_of zugegriffen."""
+    rs: RS-Ratings (Datum x Symbol). Es wird strikt nur auf Daten <= as_of zugegriffen.
+    exchanges: Symbol -> Börse (für den NYSE-Mindestpreis); fehlt sie, gilt der Nasdaq-Wert.
+    allow_missing_must: None -> config implementation.ranking.allow_missing_must."""
     L = P("canslim_params", "L_leader", default={})
+    if allow_missing_must is None:
+        allow_missing_must = bool(P("implementation", "ranking", "allow_missing_must", default=False))
+    exchanges = exchanges or {}
     rows = []
     rs_today = rs.loc[:as_of].iloc[-1] if len(rs.loc[:as_of]) else pd.Series(dtype=float)
     bull = market_state != "correction"
 
-    for sym, ind_full in indicators.items():
+    def one(sym: str, ind_full: pd.DataFrame) -> dict | None:
         ind = ind_full.loc[:as_of]
         if len(ind) == 0 or ind.index[-1] < as_of - pd.Timedelta(days=5):
-            continue  # kein aktueller Kurs (z. B. delistet)
-        uni = universe_filter(ind)
+            return None  # kein aktueller Kurs (z. B. delistet)
+        uni = universe_filter(ind, exchanges.get(sym))
         if not uni["pass"]:
-            continue
+            return None
         last = ind.iloc[-1]
         checks: dict[str, bool | None] = {"U-universe": True}
 
@@ -43,7 +53,7 @@ def screen_universe(as_of: pd.Timestamp, indicators: dict[str, pd.DataFrame], rs
         rs_val = rs_today.get(sym)
         checks["L-01"] = None if pd.isna(rs_val) else bool(rs_val >= L.get("rs_rating_min", 80))
         if checks["L-01"] is False:
-            continue  # harter Filter, spart Rechenzeit
+            return None  # harter Filter, spart Rechenzeit
         checks["L-01bull"] = None if pd.isna(rs_val) else bool(rs_val >= L.get("rs_rating_bull_market_min", 85))
         if rs_lines and sym in rs_lines:
             rl = rs_lines[sym].loc[:as_of]
@@ -65,22 +75,31 @@ def screen_universe(as_of: pd.Timestamp, indicators: dict[str, pd.DataFrame], rs
         checks["B-06_dry_up"] = base.dry_up if base.found else None
         checks = {k: (None if v is None else bool(v)) for k, v in checks.items()}
         timing, dist = B.timing_state(float(last["close"]), base)
-        rr = rank(checks)
-        rows.append({
+        rr = rank(checks, allow_missing_must=allow_missing_must)
+        return {
             "symbol": sym, "date": as_of, "close": float(last["close"]), "rs_rating": rs_val,
             "pct_off_high": round(float(last["pct_off_high"]), 1) if pd.notna(last["pct_off_high"]) else None,
             "vol_pct_vs_avg": round(float(last["vol_pct_vs_avg"]), 0) if pd.notna(last["vol_pct_vs_avg"]) else None,
             "base_type": base.base_type, "base_weeks": base.weeks, "base_depth_pct": base.depth_pct,
             "pivot": base.pivot, "pct_from_pivot": dist, "timing": timing,
             "breakout_today": B.breakout_today(last, base.pivot) if base.found else False,
-            "tier": rr.tier, "score": rr.score,
+            "tier": rr.tier, "score": rr.score, "incomplete": rr.incomplete,
             "must_failed": rr.must_failed, "must_missing": rr.must_missing,
             "should_passed": rr.should_passed, "should_failed": rr.should_failed,
             "warnings": rr.warnings,
             "buy_candidate": is_buy_candidate(rr.tier, timing, market_state),
             "fund_metrics": (fres.metrics if fres else {}),
             "checks": checks,
-        })
+        }
+
+    for sym, ind_full in indicators.items():
+        try:
+            row = one(sym, ind_full)
+        except Exception:  # noqa: BLE001 – eine Aktie mit ungewöhnlichen Daten darf den Lauf nicht stoppen
+            log.warning("Screening %s fehlgeschlagen -> übersprungen", sym, exc_info=True)
+            continue
+        if row is not None:
+            rows.append(row)
     df = pd.DataFrame(rows)
     if df.empty:
         return df

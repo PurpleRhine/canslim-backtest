@@ -24,10 +24,12 @@ LOOKBACK_DAYS = 600  # genug für 52W-Hoch, 200-Tage-Linie, 65-Wochen-Base
 
 def make_price_provider(demo: bool = False) -> PriceProvider:
     s = load_secrets()
-    if demo or not s.has_alpaca:
-        if not demo:
-            log.warning("Keine Alpaca-Keys -> synthetische Daten (Demo-Modus)")
+    if demo:
         return SyntheticPriceProvider()
+    if not s.has_alpaca:
+        # Nie still auf Zufallsdaten ausweichen: sie würden unter echten Symbolen in data/bars landen.
+        raise SystemExit("Keine Alpaca-Keys in .env (ALPACA_API_KEY/ALPACA_SECRET_KEY). "
+                         "Für Testdaten --demo verwenden.")
     return AlpacaPriceProvider(s.alpaca_key, s.alpaca_secret, paper=s.alpaca_paper)
 
 
@@ -46,25 +48,37 @@ def _load_prices(provider: PriceProvider, as_of: date, symbols: list[str] | None
     idx = P("implementation", "market", "index_symbols", default=["SPY", "QQQ", "DIA"])
     syms = symbols or provider.list_symbols()
     bars = provider.get_bars(sorted(set(syms) | set(idx)), as_of - timedelta(days=LOOKBACK_DAYS * 1.5), as_of)
-    for s, b in bars.items():
-        store.save_bars(s, b)
+    if not isinstance(provider, SyntheticPriceProvider):  # Zufallsdaten nie als echte Kurse ablegen
+        for s, b in bars.items():
+            store.save_bars(s, b)
     return bars
 
 
 def full_screen(as_of: date | None = None, demo: bool = False, symbols: list[str] | None = None) -> pd.DataFrame:
     as_of = as_of or date.today()
     provider = make_price_provider(demo)
+    fundamentals = None if demo else make_fundamentals()
+    if symbols is None and fundamentals is not None:
+        # Universum = Aktien mit SEC-Berichten: filtert übrig gebliebene ETFs/Fonds heraus
+        all_syms = provider.list_symbols()
+        symbols = [s for s in all_syms if fundamentals.has_symbol(s)]
+        log.info("Universum: %d Symbole, davon %d mit SEC-Berichten", len(all_syms), len(symbols))
     bars = _load_prices(provider, as_of, symbols)
     idx_syms = [s for s in P("implementation", "market", "index_symbols", default=["SPY"]) if s in bars]
     market = compute_market_timeline({s: bars[s] for s in idx_syms})
     stocks = {s: b for s, b in bars.items() if s not in idx_syms}
+    exchanges = provider.exchanges() if hasattr(provider, "exchanges") else {}
+    store.save_exchanges(exchanges)
     ind = {s: add_indicators(b) for s, b in stocks.items()}
     rs = rs_ratings(pd.DataFrame({s: b["close"] for s, b in stocks.items()}))
     rsl = {s: rs_line(b["close"], bars[idx_syms[0]]["close"]) for s, b in stocks.items()}
     last_day = max(b.index[-1] for b in bars.values())
     state = market.state_on(last_day).value
 
-    res = screen_universe(last_day, ind, rs, state, None if demo else make_fundamentals(), rsl)
+    exchanges = exchanges or store.load_exchanges()
+    # Demo: keine Fundamentaldaten -> fehlende C/A-Werte dürfen das Tier nicht deckeln
+    res = screen_universe(last_day, ind, rs, state, fundamentals, rsl,
+                          exchanges, allow_missing_must=True if demo else None)
 
     # Stufe 6 – Claude nur für Endkandidaten (optional)
     if P("implementation", "llm", "enabled", default=False) and not res.empty:
@@ -85,7 +99,7 @@ def daily_check(as_of: date | None = None, demo: bool = False) -> dict:
     market = compute_market_timeline({s: bars[s] for s in idx_syms})
     last_day = max(b.index[-1] for b in bars.values())
     out = {"market": market.summary(last_day), "breakouts": []}
-    if latest is not None and market.state_on(last_day).value != "correction":
+    if latest is not None and market.state_on(last_day).value == "confirmed_uptrend":  # BUY-01
         from canslim.screen.bases import breakout_today
 
         piv = latest[0].set_index("symbol")["pivot"].to_dict()
