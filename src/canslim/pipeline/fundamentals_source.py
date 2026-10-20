@@ -20,6 +20,10 @@ class EdgarFundamentals:
         self._ciks = client.ticker_map()
         self._frames: dict[str, pd.DataFrame | None] = {}
 
+    def has_symbol(self, symbol: str) -> bool:
+        """Firma reicht Berichte bei der SEC ein (ETFs und die meisten Fonds tun das nicht)."""
+        return symbol.upper().replace(".", "-") in self._ciks
+
     def frame(self, symbol: str) -> pd.DataFrame | None:
         if symbol not in self._frames:
             cik = self._ciks.get(symbol.upper().replace(".", "-"))

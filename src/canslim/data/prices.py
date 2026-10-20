@@ -11,6 +11,7 @@ Volumen (SIP) liefern, beim ersten echten Lauf prüfen (feed="sip").
 
 from __future__ import annotations
 
+import re
 from datetime import date, datetime
 from typing import Protocol
 
@@ -18,6 +19,17 @@ import numpy as np
 import pandas as pd
 
 from canslim.data import BAR_COLUMNS
+
+
+# Namensmuster von ETFs, ETNs, gehebelten Produkten und Fonds. Sie würden das RS-Ranking verzerren
+# (RS vergleicht Aktien mit Aktien). "Trust" fehlt bewusst (REITs, Banken), ebenso "Ultra" allein.
+FUND_NAME_PATTERN = re.compile(
+    r"\b(ETF|ETN|ETP|Fund|iShares|SPDR|ProShares|Direxion|WisdomTree|GraniteShares|Leveraged|Inverse|"
+    r"UltraPro|UltraShort|[1-3]X|-[1-3]X)\b", re.IGNORECASE)
+
+
+def looks_like_fund(name: str | None) -> bool:
+    return bool(name and FUND_NAME_PATTERN.search(name))
 
 
 class PriceProvider(Protocol):
@@ -44,18 +56,22 @@ class AlpacaPriceProvider:
         return dict(self._exchanges)
 
     def list_symbols(self) -> list[str]:
-        """Aktive, handelbare US-Aktien (NYSE, NASDAQ, AMEX). ETFs werden später per Filter entfernt."""
+        """Aktive, handelbare US-Aktien an NYSE, NASDAQ, AMEX – ohne ETFs/ETNs/Fonds.
+
+        ARCA und BATS fehlen bewusst: dort sind fast nur ETFs gelistet. ETFs an NYSE/NASDAQ werden
+        über den Namen erkannt (looks_like_fund); full_screen gleicht zusätzlich mit EDGAR ab."""
         from alpaca.trading.enums import AssetClass, AssetStatus
         from alpaca.trading.requests import GetAssetsRequest
 
         assets = self._trading.get_all_assets(
             GetAssetsRequest(status=AssetStatus.ACTIVE, asset_class=AssetClass.US_EQUITY)
         )
-        ok_exchanges = {"NYSE", "NASDAQ", "AMEX", "ARCA", "BATS"}
+        ok_exchanges = {"NYSE", "NASDAQ", "AMEX"}
         self._exchanges = {
             a.symbol: str(getattr(a.exchange, "value", a.exchange))
             for a in assets
-            if a.tradable and str(getattr(a.exchange, "value", a.exchange)) in ok_exchanges and "." not in a.symbol
+            if a.tradable and str(getattr(a.exchange, "value", a.exchange)) in ok_exchanges
+            and "." not in a.symbol and not looks_like_fund(a.name)
         }
         return sorted(self._exchanges)
 

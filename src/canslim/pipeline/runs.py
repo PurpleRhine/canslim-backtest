@@ -57,6 +57,12 @@ def _load_prices(provider: PriceProvider, as_of: date, symbols: list[str] | None
 def full_screen(as_of: date | None = None, demo: bool = False, symbols: list[str] | None = None) -> pd.DataFrame:
     as_of = as_of or date.today()
     provider = make_price_provider(demo)
+    fundamentals = None if demo else make_fundamentals()
+    if symbols is None and fundamentals is not None:
+        # Universum = Aktien mit SEC-Berichten: filtert übrig gebliebene ETFs/Fonds heraus
+        all_syms = provider.list_symbols()
+        symbols = [s for s in all_syms if fundamentals.has_symbol(s)]
+        log.info("Universum: %d Symbole, davon %d mit SEC-Berichten", len(all_syms), len(symbols))
     bars = _load_prices(provider, as_of, symbols)
     idx_syms = [s for s in P("implementation", "market", "index_symbols", default=["SPY"]) if s in bars]
     market = compute_market_timeline({s: bars[s] for s in idx_syms})
@@ -71,7 +77,7 @@ def full_screen(as_of: date | None = None, demo: bool = False, symbols: list[str
 
     exchanges = exchanges or store.load_exchanges()
     # Demo: keine Fundamentaldaten -> fehlende C/A-Werte dürfen das Tier nicht deckeln
-    res = screen_universe(last_day, ind, rs, state, None if demo else make_fundamentals(), rsl,
+    res = screen_universe(last_day, ind, rs, state, fundamentals, rsl,
                           exchanges, allow_missing_must=True if demo else None)
 
     # Stufe 6 – Claude nur für Endkandidaten (optional)
