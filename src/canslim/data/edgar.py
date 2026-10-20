@@ -106,24 +106,24 @@ def facts_to_frame(facts: dict) -> pd.DataFrame:
 
     Spalten: metric, tag, start, end, days, value, filed, form, fy, fp
     """
+    # Erst alle Rohwerte sammeln, dann spaltenweise umwandeln: pd.to_datetime je Wert kostete
+    # bei großen Firmen > 1 s und machte die SEC-Phase des Screens zum Engpass.
     rows = []
     all_facts = facts.get("facts", {})
     for metric, candidates in TAG_CANDIDATES.items():
         for prio, (tax, tag, unit) in enumerate(candidates):
             entries = all_facts.get(tax, {}).get(tag, {}).get("units", {}).get(unit, [])
-            for e in entries:
-                start = pd.to_datetime(e.get("start")) if e.get("start") else pd.NaT
-                end = pd.to_datetime(e["end"])
-                rows.append({
-                    "metric": metric, "tag": tag, "prio": prio, "start": start, "end": end,
-                    "days": (end - start).days if pd.notna(start) else None,
-                    "value": float(e["val"]), "filed": pd.to_datetime(e["filed"]),
-                    "form": e.get("form"), "fy": e.get("fy"), "fp": e.get("fp"),
-                })
-    df = pd.DataFrame(rows)
-    if df.empty:
-        return df
-    return df[df["form"].isin(["10-Q", "10-K", "10-Q/A", "10-K/A", "20-F", "40-F"]) | df["form"].isna()]
+            rows.extend((metric, tag, prio, e.get("start"), e["end"], e["val"], e["filed"],
+                         e.get("form"), e.get("fy"), e.get("fp")) for e in entries)
+    if not rows:
+        return pd.DataFrame()
+    df = pd.DataFrame(rows, columns=["metric", "tag", "prio", "start", "end", "value", "filed", "form", "fy", "fp"])
+    df = df[df["form"].isin(["10-Q", "10-K", "10-Q/A", "10-K/A", "20-F", "40-F"]) | df["form"].isna()].copy()
+    for c in ("start", "end", "filed"):
+        df[c] = pd.to_datetime(df[c], format="%Y-%m-%d")
+    df["value"] = df["value"].astype(float)
+    df["days"] = (df["end"] - df["start"]).dt.days
+    return df[["metric", "tag", "prio", "start", "end", "days", "value", "filed", "form", "fy", "fp"]]
 
 
 def _known_as_of(df: pd.DataFrame, as_of: pd.Timestamp | None) -> pd.DataFrame:

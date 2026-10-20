@@ -70,3 +70,24 @@ def test_broken_company_data_does_not_stop_the_run(monkeypatch):
     src = EdgarFundamentals.__new__(EdgarFundamentals)
     src._frames = {"BAD": pd.DataFrame({"metric": ["eps_diluted"]})}   # kaputte Struktur
     assert src("BAD", pd.Timestamp("2025-01-01")) is None
+
+
+def test_facts_to_frame_parses_periods_forms_and_instants():
+    from canslim.data.edgar import facts_to_frame
+
+    facts = {"facts": {"us-gaap": {
+        "EarningsPerShareDiluted": {"units": {"USD/shares": [
+            {"start": "2025-01-01", "end": "2025-03-31", "val": 1.5, "filed": "2025-05-01", "form": "10-Q"},
+            {"start": "2025-01-01", "end": "2025-03-31", "val": 9.9, "filed": "2025-05-02", "form": "8-K"},
+        ]}},
+        "StockholdersEquity": {"units": {"USD": [
+            {"end": "2025-03-31", "val": 100, "filed": "2025-05-01", "form": "10-Q"},
+        ]}},
+    }}}
+    f = facts_to_frame(facts)
+    eps = f[f.metric == "eps_diluted"]
+    assert len(eps) == 1 and eps["value"].iloc[0] == 1.5 and eps["days"].iloc[0] == 89   # 8-K verworfen
+    eq = f[f.metric == "equity"]
+    assert pd.isna(eq["start"].iloc[0]) and pd.isna(eq["days"].iloc[0])
+    assert eq["filed"].iloc[0] == pd.Timestamp("2025-05-01")
+    assert facts_to_frame({"facts": {}}).empty

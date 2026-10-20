@@ -46,6 +46,21 @@ def filter_assets(assets: list[dict]) -> dict[str, str]:
     }
 
 
+_RAW_BAR_KEYS = {"o": "open", "h": "high", "l": "low", "c": "close", "v": "volume"}
+
+
+def bars_from_raw(raw: dict[str, list[dict]]) -> dict[str, pd.DataFrame]:
+    """Alpaca-Rohantwort {Symbol: [{t, o, h, l, c, v, ...}, ...]} -> {Symbol: DataFrame (BAR_COLUMNS)}."""
+    out = {}
+    for sym, bars in raw.items():
+        if not bars:
+            continue
+        df = pd.DataFrame(bars)
+        df.index = pd.to_datetime(df["t"], utc=True).dt.tz_localize(None).dt.normalize().rename("timestamp")
+        out[str(sym)] = df.rename(columns=_RAW_BAR_KEYS)[BAR_COLUMNS].astype(float)
+    return out
+
+
 class PriceProvider(Protocol):
     def get_bars(self, symbols: list[str], start: date, end: date) -> dict[str, pd.DataFrame]: ...
 
@@ -67,7 +82,8 @@ class AlpacaPriceProvider:
         from alpaca.data.historical import StockHistoricalDataClient
         from alpaca.trading.client import TradingClient
 
-        self._data = StockHistoricalDataClient(api_key, secret_key)
+        # raw_data: alpaca-py würde sonst jeden Balken als pydantic-Objekt bauen (~5x langsamer)
+        self._data = StockHistoricalDataClient(api_key, secret_key, raw_data=True)
         self._trading = TradingClient(api_key, secret_key, paper=paper)
         self._feed = feed
         self._keys = (api_key, secret_key, paper)
@@ -107,13 +123,7 @@ class AlpacaPriceProvider:
                 adjustment=adjustment,
                 feed=DataFeed.SIP if self._feed == "sip" else DataFeed.IEX,
             )
-            df = self._data.get_stock_bars(req).df
-            res = {}
-            for sym, g in ([] if df.empty else df.groupby(level=0)):
-                g = g.droplevel(0)
-                g.index = pd.to_datetime(g.index).tz_localize(None).normalize()
-                res[str(sym)] = g[BAR_COLUMNS].astype(float)
-            return res
+            return bars_from_raw(self._data.get_stock_bars(req))
 
         out: dict[str, pd.DataFrame] = {}
         for i in range(0, len(symbols), chunk):

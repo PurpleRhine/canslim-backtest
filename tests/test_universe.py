@@ -65,3 +65,17 @@ def test_bar_request_includes_the_screen_day():
     assert end > datetime(2026, 10, 20, 20, 0)          # nach US-Börsenschluss (20:00 UTC)
     # Abfrage für einen vergangenen Tag: bis Mitternacht danach
     assert _bars_end(date(2026, 10, 1), now=datetime(2026, 10, 20, 21, 30)) == datetime(2026, 10, 2)
+
+
+def test_bars_from_raw_alpaca_response():
+    from canslim.data.prices import bars_from_raw
+
+    raw = {"NVDA": [{"t": "2026-10-19T04:00:00Z", "o": 1, "h": 2, "l": 0.5, "c": 1.5, "v": 100, "n": 3, "vw": 1.2},
+                    {"t": "2026-10-20T04:00:00Z", "o": 1.5, "h": 2.5, "l": 1, "c": 2, "v": 200, "n": 4, "vw": 1.8}],
+           "EMPTY": []}
+    out = bars_from_raw(raw)
+    assert list(out) == ["NVDA"]
+    df = out["NVDA"]
+    assert list(df.columns) == ["open", "high", "low", "close", "volume"]
+    assert list(df.index) == [pd.Timestamp("2026-10-19"), pd.Timestamp("2026-10-20")]
+    assert df["close"].tolist() == [1.5, 2.0]

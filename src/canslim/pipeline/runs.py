@@ -14,6 +14,7 @@ import pandas as pd
 from canslim.config import P, load_secrets
 from canslim.data import store
 from canslim.data.prices import AlpacaPriceProvider, PriceProvider, SyntheticPriceProvider
+from canslim.data.sync import sync_bars
 from canslim.market.direction import compute_market_timeline
 from canslim.screen.screener import screen_universe
 from canslim.screen.technicals import add_indicators, rs_line, rs_ratings
@@ -47,11 +48,10 @@ def make_fundamentals():
 def _load_prices(provider: PriceProvider, as_of: date, symbols: list[str] | None = None) -> dict[str, pd.DataFrame]:
     idx = P("implementation", "market", "index_symbols", default=["SPY", "QQQ", "DIA"])
     syms = symbols or provider.list_symbols()
-    bars = provider.get_bars(sorted(set(syms) | set(idx)), as_of - timedelta(days=LOOKBACK_DAYS * 1.5), as_of)
-    if not isinstance(provider, SyntheticPriceProvider):  # Zufallsdaten nie als echte Kurse ablegen
-        for s, b in bars.items():
-            store.save_bars(s, b)
-    return bars
+    start = as_of - timedelta(days=LOOKBACK_DAYS * 1.5)
+    if isinstance(provider, SyntheticPriceProvider):  # Zufallsdaten nie als echte Kurse ablegen
+        return provider.get_bars(sorted(set(syms) | set(idx)), start, as_of)
+    return sync_bars(provider, sorted(set(syms) | set(idx)), start, as_of)
 
 
 def full_screen(as_of: date | None = None, demo: bool = False, symbols: list[str] | None = None) -> pd.DataFrame:
