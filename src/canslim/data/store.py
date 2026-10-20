@@ -83,3 +83,41 @@ def latest_run() -> tuple[pd.DataFrame, dict] | None:
         if c in df:
             df[c] = df[c].map(json.loads)
     return df, meta
+
+
+# --------------------------------------------------------------------------- Portfolio-Zustand
+def _portfolio_file() -> Path:
+    return data_dir() / "portfolio.json"
+
+
+def load_portfolio():
+    """Gespeicherter Zustand der Positionsverwaltung (trading.manager.Portfolio)."""
+    from canslim.trading.manager import Portfolio
+    from canslim.trading.risk import Position
+
+    f = _portfolio_file()
+    if not f.exists():
+        return Portfolio()
+    raw = json.loads(f.read_text())
+    positions = {}
+    for sym, p in raw.get("positions", {}).items():
+        for k in ("entry_date", "eight_week_hold_until"):
+            p[k] = pd.Timestamp(p[k]) if p.get(k) else None
+        positions[sym] = Position(**p)
+    return Portfolio(positions, raw.get("pending_buys", {}))
+
+
+def save_portfolio(pf) -> None:
+    from dataclasses import asdict
+
+    out = {"positions": {s: asdict(p) for s, p in pf.positions.items()}, "pending_buys": pf.pending_buys}
+    tmp = _portfolio_file().with_suffix(".tmp")
+    tmp.write_text(json.dumps(out, default=str, indent=1))
+    tmp.replace(_portfolio_file())            # atomar: kein halb geschriebener Zustand
+
+
+def append_journal(as_of: date, market: dict, events: list[dict]) -> None:
+    """Tagesprotokoll der Positionsverwaltung (eine JSON-Zeile pro Lauf)."""
+    with open(data_dir() / "journal.jsonl", "a", encoding="utf-8") as f:
+        f.write(json.dumps({"date": as_of.isoformat(), "market": market.get("state"), "events": events},
+                           default=str) + "\n")

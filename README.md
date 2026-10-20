@@ -60,6 +60,17 @@ streamlit run dashboard/app.py # Dashboard
 - **Nach der 8-Wochen-Regel** gibt es kein festes Gewinnziel mehr (PROFIT-03, HOLD-01); verkauft wird über die technischen Signale.
 - **Mindestpreis $15 für alle Börsen** (Abweichung vom Buch: Nasdaq $15 / NYSE $20; einstellbar über `implementation.universe.min_price_usd`, `null` = Buchwerte). Geprüft wird der damals gehandelte Kurs, nicht der split-bereinigte – sonst fielen spätere Split-Aktien wie NVIDIA im Backtest als „Penny Stocks“ heraus.
 
+## Täglicher Check und Trading-Modus
+
+`canslim daily` läuft nach US-Börsenschluss und verwaltet die Positionen (`trading/manager.py`): Abgleich mit dem Broker,
+Exit-Regeln, Stop-Orders (anheben, nie senken), Nachkäufe und Käufe von Breakouts aus der Watchlist des letzten Screens –
+Käufe nur im `confirmed_uptrend`, als Limit-Order bei Pivot + 5 %. Zustand in `data/portfolio.json`, Protokoll in `data/journal.jsonl`.
+
+`implementation.trading.mode` in `config/params.yaml`:
+- `signals_only` (Standard): keine Orders, Signale nur in `data/signals.jsonl`
+- `paper`: Orders ins Alpaca-Paper-Konto (verlangt `ALPACA_PAPER=true`)
+- `live`: echtes Geld (verlangt `ALPACA_PAPER=false`) – erst nach ausreichend Paper-Erfahrung
+
 ## Bekannte Grenzen / nächste Schritte
 
 - [ ] **Survivorship Bias:** Alpaca liefert nur aktive Symbole. Für einen ehrlichen Backtest braucht es delistete Aktien (z. B. Norgate/Sharadar).

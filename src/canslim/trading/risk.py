@@ -37,6 +37,7 @@ class Position:
     eight_week_hold_until: pd.Timestamp | None = None
     adds: int = 0
     notes: list[str] = field(default_factory=list)
+    stop_sent: float | None = None  # Stop-Kurs, der zuletzt als Order an den Broker ging
 
 
 def initial_stop(entry_price: float, bear: bool = False) -> float:

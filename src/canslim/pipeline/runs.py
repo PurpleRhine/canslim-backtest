@@ -88,25 +88,59 @@ def full_screen(as_of: date | None = None, demo: bool = False, symbols: list[str
     return res
 
 
+def make_broker():
+    """Broker nach implementation.trading.mode; prüft, dass Modus und ALPACA_PAPER zusammenpassen."""
+    from canslim.trading.broker import AlpacaBroker, SignalsOnlyBroker
+
+    mode = P("implementation", "trading", "mode", default="signals_only")
+    if mode == "signals_only":
+        return SignalsOnlyBroker(), mode
+    s = load_secrets()
+    if not s.has_alpaca:
+        raise SystemExit(f"trading.mode={mode}, aber keine Alpaca-Keys in .env")
+    if mode == "paper" and not s.alpaca_paper:
+        raise SystemExit("trading.mode=paper, aber ALPACA_PAPER=false – Abbruch, um kein echtes Geld zu bewegen")
+    if mode == "live" and s.alpaca_paper:
+        raise SystemExit("trading.mode=live verlangt ALPACA_PAPER=false")
+    if mode not in ("paper", "live"):
+        raise SystemExit(f"Unbekannter trading.mode: {mode}")
+    return AlpacaBroker(s.alpaca_key, s.alpaca_secret, paper=s.alpaca_paper), mode
+
+
 def daily_check(as_of: date | None = None, demo: bool = False) -> dict:
-    """Leichter Lauf: Marktzustand + Breakouts auf der letzten Watchlist. Kein Claude."""
+    """Täglich nach Börsenschluss, ohne Claude: Marktzustand, Positionen verwalten (Exits, Stops,
+    Nachkäufe) und Breakouts der Watchlist kaufen (trading.manager.manage_day)."""
+    from canslim.trading.broker import SignalsOnlyBroker
+    from canslim.trading.manager import Portfolio, manage_day
+
     as_of = as_of or date.today()
     latest = store.latest_run()
+    watch = None if latest is None else latest[0]
+    pf = Portfolio() if demo else store.load_portfolio()
+    broker, mode = (SignalsOnlyBroker(), "demo") if demo else make_broker()
     provider = make_price_provider(demo)
-    watch = [] if latest is None else latest[0].query("tier in ['A','B'] and timing in ['near_pivot','building']")["symbol"].tolist()
-    bars = _load_prices(provider, as_of, watch or ["SPY"])
+
+    held = broker.positions()
+    syms = set(pf.positions) | set(held) | set(pf.pending_buys)
+    if watch is not None and not watch.empty:
+        syms |= set(watch.query("tier in ['A','B'] and timing in ['near_pivot','building']")["symbol"])
+    bars = _load_prices(provider, as_of, sorted(syms) or ["SPY"])
     idx_syms = [s for s in P("implementation", "market", "index_symbols", default=["SPY"]) if s in bars]
     market = compute_market_timeline({s: bars[s] for s in idx_syms})
-    last_day = max(b.index[-1] for b in bars.values())
-    out = {"market": market.summary(last_day), "breakouts": []}
-    if latest is not None and market.state_on(last_day).value == "confirmed_uptrend":  # BUY-01
-        from canslim.screen.bases import breakout_today
+    last_day = bars[idx_syms[0]].index[-1]
+    summary = market.summary(last_day)
+    out = {"market": summary, "mode": mode, "events": []}
+    if last_day.date() != as_of:
+        # Feiertag/Wochenende: keine Orders, sonst würden Aktionen vom letzten Handelstag wiederholt
+        out["note"] = f"kein Handelstag (letzte Kurse vom {last_day.date()})"
+        return out
 
-        piv = latest[0].set_index("symbol")["pivot"].to_dict()
-        for s in watch:
-            if s in bars:
-                ind = add_indicators(bars[s])
-                if breakout_today(ind.iloc[-1], piv.get(s)):
-                    out["breakouts"].append({"symbol": s, "pivot": piv.get(s), "close": float(ind["close"].iloc[-1])})
-    # TODO: offene Positionen vom Broker holen und evaluate_exit() anwenden, Stops nachziehen
+    ind = {s: add_indicators(b) for s, b in bars.items() if s not in idx_syms}
+    out["events"] = manage_day(pf, broker, summary["state"], ind, watch, last_day)
+    out["positions"] = {s: {"shares": p.shares, "entry": round(p.entry_price, 2), "stop": round(p.stop or 0, 2),
+                            "since": p.entry_date.date().isoformat()} for s, p in pf.positions.items()}
+    out["pending_buys"] = pf.pending_buys
+    if not demo:
+        store.save_portfolio(pf)
+        store.append_journal(last_day.date(), summary, out["events"])
     return out
