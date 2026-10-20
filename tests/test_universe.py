@@ -53,3 +53,15 @@ def test_filter_assets_skips_unknown_exchanges_and_funds():
         {"symbol": "OLD", "exchange": "NYSE", "tradable": False, "name": "Old Corp"},
     ]
     assert filter_assets(assets) == {"NVDA": "NASDAQ", "IBM": "NYSE"}
+
+
+def test_bar_request_includes_the_screen_day():
+    from datetime import date, datetime
+
+    from canslim.data.prices import _bars_end
+
+    # Screen am 20.10. um 17:30 New York (21:30 UTC): der Tagesbalken vom 20.10. muss dabei sein
+    end = _bars_end(date(2026, 10, 20), now=datetime(2026, 10, 20, 21, 30))
+    assert end > datetime(2026, 10, 20, 20, 0)          # nach US-Börsenschluss (20:00 UTC)
+    # Abfrage für einen vergangenen Tag: bis Mitternacht danach
+    assert _bars_end(date(2026, 10, 1), now=datetime(2026, 10, 20, 21, 30)) == datetime(2026, 10, 2)

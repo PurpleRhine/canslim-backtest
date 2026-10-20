@@ -12,7 +12,7 @@ Volumen (SIP) liefern, beim ersten echten Lauf prüfen (feed="sip").
 from __future__ import annotations
 
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from typing import Protocol
 
 import numpy as np
@@ -50,6 +50,13 @@ class PriceProvider(Protocol):
     def get_bars(self, symbols: list[str], start: date, end: date) -> dict[str, pd.DataFrame]: ...
 
     def list_symbols(self) -> list[str]: ...
+
+
+def _bars_end(end: date, now: datetime | None = None) -> datetime:
+    """Ende des Abfragefensters (UTC, naiv): inklusive des ganzen Tages `end`, damit der Schlusskurs
+    des Stichtags dabei ist – aber nie jünger als 16 Minuten (Alpaca Basic sperrt die letzten 15)."""
+    now = now or datetime.now(timezone.utc).replace(tzinfo=None)
+    return min(datetime.combine(end + timedelta(days=1), datetime.min.time()), now - timedelta(minutes=16))
 
 
 # --------------------------------------------------------------------------- Alpaca
@@ -96,7 +103,7 @@ class AlpacaPriceProvider:
                 symbol_or_symbols=syms,
                 timeframe=TimeFrame.Day,
                 start=datetime.combine(start, datetime.min.time()),
-                end=datetime.combine(end, datetime.min.time()),
+                end=_bars_end(end),
                 adjustment=adjustment,
                 feed=DataFeed.SIP if self._feed == "sip" else DataFeed.IEX,
             )
