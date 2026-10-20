@@ -32,6 +32,20 @@ def looks_like_fund(name: str | None) -> bool:
     return bool(name and FUND_NAME_PATTERN.search(name))
 
 
+def filter_assets(assets: list[dict]) -> dict[str, str]:
+    """Alpaca-Assets (Rohdaten) -> {Symbol: Börse}.
+
+    ARCA, BATS u. a. fehlen bewusst: dort sind fast nur ETFs gelistet. ETFs an NYSE/NASDAQ werden
+    über den Namen erkannt; full_screen gleicht zusätzlich mit der SEC-Tickerliste ab."""
+    ok_exchanges = {"NYSE", "NASDAQ", "AMEX"}
+    return {
+        a["symbol"]: a["exchange"]
+        for a in assets
+        if a.get("tradable") and a.get("exchange") in ok_exchanges
+        and "." not in a["symbol"] and not looks_like_fund(a.get("name"))
+    }
+
+
 class PriceProvider(Protocol):
     def get_bars(self, symbols: list[str], start: date, end: date) -> dict[str, pd.DataFrame]: ...
 
@@ -49,6 +63,7 @@ class AlpacaPriceProvider:
         self._data = StockHistoricalDataClient(api_key, secret_key)
         self._trading = TradingClient(api_key, secret_key, paper=paper)
         self._feed = feed
+        self._keys = (api_key, secret_key, paper)
         self._exchanges: dict[str, str] = {}
 
     def exchanges(self) -> dict[str, str]:
@@ -56,23 +71,19 @@ class AlpacaPriceProvider:
         return dict(self._exchanges)
 
     def list_symbols(self) -> list[str]:
-        """Aktive, handelbare US-Aktien an NYSE, NASDAQ, AMEX – ohne ETFs/ETNs/Fonds.
+        """Aktive, handelbare US-Aktien an NYSE, NASDAQ, AMEX – ohne ETFs/ETNs/Fonds (filter_assets).
 
-        ARCA und BATS fehlen bewusst: dort sind fast nur ETFs gelistet. ETFs an NYSE/NASDAQ werden
-        über den Namen erkannt (looks_like_fund); full_screen gleicht zusätzlich mit EDGAR ab."""
+        Rohdaten statt alpaca-py-Modelle: Die Bibliothek bricht bei unbekannten Börsen-Codes ab
+        (z. B. TXSE, Texas Stock Exchange, ab 2026), obwohl wir diese Titel ohnehin nicht brauchen."""
+        from alpaca.trading.client import TradingClient
         from alpaca.trading.enums import AssetClass, AssetStatus
         from alpaca.trading.requests import GetAssetsRequest
 
-        assets = self._trading.get_all_assets(
+        raw_client = TradingClient(self._keys[0], self._keys[1], paper=self._keys[2], raw_data=True)
+        assets = raw_client.get_all_assets(
             GetAssetsRequest(status=AssetStatus.ACTIVE, asset_class=AssetClass.US_EQUITY)
         )
-        ok_exchanges = {"NYSE", "NASDAQ", "AMEX"}
-        self._exchanges = {
-            a.symbol: str(getattr(a.exchange, "value", a.exchange))
-            for a in assets
-            if a.tradable and str(getattr(a.exchange, "value", a.exchange)) in ok_exchanges
-            and "." not in a.symbol and not looks_like_fund(a.name)
-        }
+        self._exchanges = filter_assets(assets)
         return sorted(self._exchanges)
 
     def get_bars(self, symbols: list[str], start: date, end: date, chunk: int = 200) -> dict[str, pd.DataFrame]:
