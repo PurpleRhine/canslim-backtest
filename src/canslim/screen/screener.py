@@ -71,6 +71,8 @@ def screen_universe(as_of: pd.Timestamp, indicators: dict[str, pd.DataFrame], rs
         # --- Base
         base = B.detect_base(weekly(ind[["open", "high", "low", "close", "volume"]]))
         checks.update({k: v for k, v in base.checks.items()})
+        if not base.found:
+            checks["B-02"] = False  # keine fertige Base (z. B. Kurs macht noch neue Tiefs) -> kein Tier A/B
         checks["B-05_tight"] = (base.tight_weeks or 0) >= 2 if base.found else None
         checks["B-06_dry_up"] = base.dry_up if base.found else None
         checks = {k: (None if v is None else bool(v)) for k, v in checks.items()}

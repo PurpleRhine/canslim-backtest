@@ -34,3 +34,24 @@ def test_backtest_runs_and_is_causal():
     res_cut = run_backtest({k: v.loc[:cut] for k, v in bars.items()},
                            BacktestConfig(start=idx[320], end=cut, allow_missing_must=True))
     pd.testing.assert_series_equal(res.equity.loc[:cut], res_cut.equity, check_names=False)
+
+
+def test_stock_without_finished_base_is_never_tier_a_or_b():
+    # Starker Aufwärtstrend, dann Absturz bis in die letzte Woche: Base ist noch nicht fertig
+    import numpy as np
+
+    from canslim.screen import bases as B
+    from canslim.screen.technicals import weekly
+
+    idx = pd.bdate_range("2024-01-01", periods=420)
+    close = np.r_[np.linspace(20, 60, 300), np.linspace(60, 42, 120)]
+    df = pd.DataFrame({"open": close, "high": close * 1.01, "low": close * 0.99, "close": close,
+                       "volume": 2e6}, index=idx)
+    base = B.detect_base(weekly(df))
+    assert not base.found and base.checks.get("B-02") is True     # Ausgangslage des Fehlers
+
+    ind = {"X": add_indicators(df)}
+    rs = pd.DataFrame({"X": 95.0}, index=idx)
+    res = screen_universe(idx[-1], ind, rs, "confirmed_uptrend", allow_missing_must=True)
+    assert res.loc[0, "timing"] == "no_base"
+    assert res.loc[0, "tier"] not in ("A", "B") and "B-02" in res.loc[0, "must_failed"]
