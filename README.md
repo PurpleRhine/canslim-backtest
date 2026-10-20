@@ -66,7 +66,7 @@ streamlit run dashboard/app.py # Dashboard
 Exit-Regeln, Stop-Orders (anheben, nie senken), Nachkäufe und Käufe von Breakouts aus der Watchlist des letzten Screens –
 Käufe nur im `confirmed_uptrend`, als Limit-Order bei Pivot + 5 %. Zustand in `data/portfolio.json`, Protokoll in `data/journal.jsonl`.
 
-`implementation.trading.mode` in `config/params.yaml`:
+`CANSLIM_TRADING_MODE` in `.env` (sonst `implementation.trading.mode` in `config/params.yaml`):
 - `signals_only` (Standard): keine Orders, Signale nur in `data/signals.jsonl`
 - `paper`: Orders ins Alpaca-Paper-Konto (verlangt `ALPACA_PAPER=true`)
 - `live`: echtes Geld (verlangt `ALPACA_PAPER=false`) – erst nach ausreichend Paper-Erfahrung

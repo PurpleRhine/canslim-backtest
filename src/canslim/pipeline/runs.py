@@ -7,6 +7,7 @@ daily_check()  – täglich nach Börsenschluss, ohne Claude: Marktzustand, Brea
 from __future__ import annotations
 
 import logging
+import os
 from datetime import date, timedelta
 
 import pandas as pd
@@ -92,10 +93,11 @@ def make_broker():
     """Broker nach implementation.trading.mode; prüft, dass Modus und ALPACA_PAPER zusammenpassen."""
     from canslim.trading.broker import AlpacaBroker, SignalsOnlyBroker
 
-    mode = P("implementation", "trading", "mode", default="signals_only")
+    s = load_secrets()  # lädt auch .env
+    # .env (CANSLIM_TRADING_MODE) vor params.yaml: so bleibt die Server-Einstellung bei git pull erhalten
+    mode = os.getenv("CANSLIM_TRADING_MODE") or P("implementation", "trading", "mode", default="signals_only")
     if mode == "signals_only":
         return SignalsOnlyBroker(), mode
-    s = load_secrets()
     if not s.has_alpaca:
         raise SystemExit(f"trading.mode={mode}, aber keine Alpaca-Keys in .env")
     if mode == "paper" and not s.alpaca_paper:

@@ -153,3 +153,13 @@ def test_broker_mode_must_match_alpaca_paper_flag(monkeypatch):
     monkeypatch.setattr(runs, "load_secrets", secrets(True))
     with pytest.raises(SystemExit, match="live"):
         runs.make_broker()
+
+
+def test_trading_mode_from_env_overrides_config(monkeypatch):
+    from canslim.pipeline import runs
+    from canslim.trading.broker import SignalsOnlyBroker
+
+    monkeypatch.setattr(runs, "P", lambda *a, default=None: "paper" if a[-1] == "mode" else default)
+    monkeypatch.setenv("CANSLIM_TRADING_MODE", "signals_only")
+    broker, mode = runs.make_broker()
+    assert mode == "signals_only" and isinstance(broker, SignalsOnlyBroker)
