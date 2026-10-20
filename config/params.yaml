@@ -208,6 +208,7 @@ implementation:
     lookback_weeks: 65
     tight_weekly_close_pct: 1.5
     dry_up_volume_ratio: 0.6
+    handle_invalid_depth_pct: 15           # tieferes "Handle" ist ein Rücksetzer in der Base (Buch: 8–12 % normal, ~20 % zu weit)
   ranking:
     near_pivot_max_pct: 5.0
     building_base_max_below_pivot_pct: 15.0

@@ -96,17 +96,28 @@ def detect_base(weekly: pd.DataFrame) -> BaseResult:
         handle = w.loc[rh_week:]
         h_low = float(handle["low"].min()) if len(handle) > 1 else rh
         h_weeks = len(handle) - 1
-        if h_weeks >= cwh.get("handle_min_weeks", 1):
-            res.base_type = "cup_with_handle"
-            res.pivot = rh
-            res.handle_weeks = h_weeks
-            res.handle_depth_pct = round((1 - h_low / rh) * 100, 1)
-            midpoint = low + (peak - low) / 2
-            res.checks["B-handle_upper_half"] = h_low >= midpoint
-            res.checks["B-handle_depth"] = res.handle_depth_pct <= cwh.get("handle_max_depth_pct", 12)
-            if "sma10w" in w and pd.notna(w["sma10w"].iloc[-1]):
-                res.checks["B-handle_above_10w"] = h_low >= float(w["sma10w"].iloc[-1]) * 0.97
-        else:
+        handle_ok = h_weeks >= cwh.get("handle_min_weeks", 1)
+        if handle_ok:
+            depth_h = round((1 - h_low / rh) * 100, 1)
+            upper_half = h_low >= low + (peak - low) / 2
+            sma10 = float(w["sma10w"].iloc[-1]) if "sma10w" in w and pd.notna(w["sma10w"].iloc[-1]) else None
+            above_10w = None if sma10 is None else h_low >= sma10 * 0.97
+            # §5.2: Handle in der oberen Hälfte, ~20 % = zu weit. Klar verletzt -> kein Handle, sondern
+            # ein Rücksetzer in der noch unfertigen Base. "Über der 10-Wochen-Linie" bleibt SHOULD:
+            # nach steiler rechter Seite liegt die Linie oft genau am Handle-Tief.
+            broken = [n for n, bad in (("untere Hälfte", not upper_half),
+                                       ("zu tief", depth_h > impl.get("handle_invalid_depth_pct", 15))) if bad]
+            if broken:
+                handle_ok = False
+                res.reasons.append(f"Handle ungültig ({', '.join(broken)}) -> Pivot = Base-Hoch")
+            else:
+                res.base_type = "cup_with_handle"
+                res.pivot = rh
+                res.handle_weeks, res.handle_depth_pct = h_weeks, depth_h
+                res.checks["B-handle_upper_half"] = True
+                res.checks["B-handle_depth"] = depth_h <= cwh.get("handle_max_depth_pct", 12)
+                res.checks["B-handle_above_10w"] = above_10w
+        if not handle_ok:
             res.base_type = "cup_no_handle"
             res.pivot = peak
             res.reasons.append("kein Handle (höhere Fehlerquote)")
