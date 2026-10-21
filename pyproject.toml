@@ -20,8 +20,9 @@ dependencies = [
 alpaca = ["alpaca-py>=0.30"]
 llm = ["anthropic>=0.40"]
 dashboard = ["streamlit>=1.35", "plotly>=5.20"]
+terminal = ["streamlit>=1.40", "plotly>=5.20", "python-dotenv>=1.0"]
 dev = ["pytest>=8"]
-all = ["canslim[alpaca,llm,dashboard,dev]"]
+all = ["canslim[alpaca,llm,dashboard,terminal,dev]"]
 
 [project.scripts]
 canslim = "canslim.cli:main"
@@ -31,4 +32,4 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src"]
+pythonpath = ["src", "."]

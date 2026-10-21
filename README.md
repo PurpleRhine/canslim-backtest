@@ -72,6 +72,39 @@ Käufe nur im `confirmed_uptrend`, als Limit-Order bei Pivot + 5 %. Zustand in `
 - `paper`: Orders ins Alpaca-Paper-Konto (verlangt `ALPACA_PAPER=true`)
 - `live`: echtes Geld (verlangt `ALPACA_PAPER=false`) – erst nach ausreichend Paper-Erfahrung
 
+## Terminal (Kontrollsystem, nur lesend)
+
+`terminal/` ist ein interaktives Kontrollsystem nach `docs/terminal/SPEC.md` (Mockups in `docs/terminal/mockup/`):
+F1 Cockpit · F2 Markt · F3 Screener · F4 Aktie · F5 Journal · F6 System. Es **liest nur**: keine Orders,
+keine Schreibzugriffe außer dem eigenen Cache `data/terminal_cache/`, Alpaca nur über `terminal/readonly_broker.py`.
+Der Test `tests/test_terminal_readonly.py` sichert das ab; die systemd-Unit macht `data/` zusätzlich schreibgeschützt.
+
+```bash
+pip install -e ".[terminal]"
+streamlit run terminal/app.py                                   # echte Daten aus data/ + Alpaca (read-only)
+canslim screen --demo && canslim backtest --demo
+TERMINAL_DEMO=1 streamlit run terminal/app.py                   # Demo-Daten
+TERMINAL_OFFLINE=1 streamlit run terminal/app.py                # ohne Alpaca-Verbindung
+```
+
+Tasten F1–F6 wechseln die Ansicht; die Seite lädt alle 5 Minuten neu. Fehlt eine Datenquelle, zeigt das Panel
+einen Leerzustand („Alpaca nicht verbunden“, „Noch keine Trades“) statt eines Fehlers.
+
+**Auf dem Server** (nur über Tailscale, Port 8502):
+```bash
+cp deploy/canslim-terminal.service /etc/systemd/system/
+systemctl daemon-reload && systemctl enable --now canslim-terminal.service
+# Laufprotokoll in F6 aus dem systemd-Journal (optional):
+usermod -aG systemd-journal canslim && systemctl restart canslim-terminal.service
+```
+Dann `http://<Tailscale-IP>:8502`. Das alte Dashboard (`dashboard/app.py`, Port 8501) bleibt, bis das Terminal es ersetzt.
+
+**Leerzustände, die nur der Kern füllen kann:** Sektor-/Gruppenzuordnung (F1 Exposure, F3 Leader nach Gruppe),
+Trichterstufe „Liquidität“ (wird beim Screen nicht gespeichert), Claude-Review und -Kosten, Base-Beginn/Handle-Details,
+Stage-Zählung (M-07), Sektor-ETFs (M-09), Fed-Daten (M-10), Termine der nächsten Quartalszahlen. Im Signalmodus
+hält der Kern keine Positionen und erzeugt deshalb keine Verkaufssignale – geschlossene Trades fürs Journal
+entstehen erst im Paper- oder Live-Modus.
+
 ## Bekannte Grenzen / nächste Schritte
 
 - [ ] **Survivorship Bias:** Alpaca liefert nur aktive Symbole. Für einen ehrlichen Backtest braucht es delistete Aktien (z. B. Norgate/Sharadar).
