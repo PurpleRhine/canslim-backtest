@@ -245,7 +245,7 @@ implementation:
     brk04_prior_rise_days: 126             # BRK-04: 200-Tage-Linie stieg die 6 Monate davor ("nach langem Anstieg")
   portfolio:                               # Fondsregeln (Regelwerk §12.1 „Portfolio“); Prozent = Anteil am Gesamtkapital (Equity)
     first_buy_pct: 20                      # A1: Erstkauf 20 % beim Breakout
-    min_buy_pct: 10                        # A1: weniger freies Geld als 10 % -> kein Kauf (keine Mini-Positionen)
+    min_buy_pct: 7                         # A1: weniger freies Geld als 7 % -> kein Kauf (keine Mini-Positionen)
     add_pcts: [10, 5]                      # A3: Nachkäufe +10 % und +5 % (BUY-07: jeder kleiner als der vorige)
     max_positions: 5                       # A2: höchstens 5 Positionen (Buch PF-01: 4–6; kleine Konten weniger)
     max_per_group: 2                       # A6: höchstens 2 Positionen je Industriegruppe

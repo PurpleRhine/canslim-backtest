@@ -699,7 +699,7 @@ canslim_params:
 | Ungültiges Handle | §5.2: obere Hälfte, 8–12 %, ~20 % zu weit | Handle in der unteren Hälfte oder > 15 % tief → kein Handle, Pivot = Base-Hoch (`handle_invalid_depth_pct`); „über 10-Wochen-Linie“ bleibt SHOULD | nach steiler rechter Seite liegt die 10-Wochen-Linie oft genau am Handle-Tief |
 | Breakout erkennen | BUY-02: Kauf beim Kreuzen des Pivots (intraday) | Schluss heute über Pivot, gestern ≤ Pivot, Volumen ≥ +40 %; Kauf zur nächsten Eröffnung als Limit-Order Pivot + 5 % | mit Tagesdaten nur der Schluss erkennbar; Limit sichert BUY-04 |
 | Wochensignale (BRK-05/06) | „Wochenschluss“ | nur abgeschlossene Wochen | laufende Woche wäre ein Teil-Schluss mit Teil-Volumen |
-| Positionsgröße (A1, A3) | PF-01: Anzahl Positionen, keine %-Größe; BUY-07 „jeder Nachkauf kleiner“ | Erstkauf **20 %** des Kapitals (am Limit bemessen), Nachkäufe +10 % und +5 %; unter 10 % freiem Geld kein Kauf | Vorgabe des Eigentümers: große Erstpositionen; Nachkäufe nur, wenn die Aktie sich bestätigt |
+| Positionsgröße (A1, A3) | PF-01: Anzahl Positionen, keine %-Größe; BUY-07 „jeder Nachkauf kleiner“ | Erstkauf **20 %** des Kapitals (am Limit bemessen), Nachkäufe +10 % und +5 %; unter 7 % freiem Geld kein Kauf | Vorgabe des Eigentümers: große Erstpositionen; Nachkäufe nur, wenn die Aktie sich bestätigt |
 | Anzahl Positionen (A2) | 4–6 (≤ $20k: 3) | Buchtabelle, gedeckelt auf **5** | 5 × 20 % = voll investiert |
 | Rangfolge (A4) | – | Tausch-Kauf (E1), Rückkauf (E2), dann Breakouts: Tier A vor B, höheres RS, bessere Gruppe, höheres Breakout-Volumen | mehr Breakouts als Plätze |
 | Gruppengrenze (A6) | G-10: Konzentrationsrisiko | höchstens **2** Positionen je Industriegruppe | ein Sektoreinbruch trifft nicht alle Positionen |

@@ -87,9 +87,12 @@ def test_first_buy_is_20_pct_and_no_mini_positions():
     b = Broker(cash=15_000)
     manage_day(Portfolio(), b, "confirmed_uptrend", ind, _watch([{"symbol": "AAA", "tier": "A"}]), today)
     assert _buys(b)[0][2] == int(15_000 // 105)                       # weniger Cash: mit dem, was da ist
-    b = Broker(cash=9_000)
+    b = Broker(cash=7_500)
+    manage_day(Portfolio(), b, "confirmed_uptrend", ind, _watch([{"symbol": "AAA", "tier": "A"}]), today)
+    assert _buys(b)[0][2] == int(7_500 // 105)                         # 7,5 %: über der Mindestgröße
+    b = Broker(cash=6_500)
     ev = manage_day(Portfolio(), b, "confirmed_uptrend", ind, _watch([{"symbol": "AAA", "tier": "A"}]), today)
-    assert not _buys(b) and any(e["type"] == "skipped_no_cash" for e in ev)   # < 10 %: kein Kauf
+    assert not _buys(b) and any(e["type"] == "skipped_no_cash" for e in ev)   # < 7 %: kein Kauf
 
 
 def test_max_five_positions_even_for_large_accounts():

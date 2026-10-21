@@ -83,7 +83,7 @@ Rulebook §12.1 „Portfolio“, Werte in `implementation.portfolio` (`config/pa
 
 | Regel | Inhalt |
 |---|---|
-| A1/A2 | Erstkauf **20 %** des Kapitals, höchstens **5** Positionen; < 10 % freies Geld → kein Kauf |
+| A1/A2 | Erstkauf **20 %** des Kapitals, höchstens **5** Positionen; < 7 % freies Geld → kein Kauf |
 | A3/B3 | Nachkäufe **+10 %** und **+5 %** bei +2–3 % (max. 5 % über Pivot), nicht in Positionen ≥ 30 % |
 | A4 | Rangfolge bei mehreren Breakouts: Tier A vor B, RS, Gruppenrang, Breakout-Volumen |
 | A6 | höchstens **2** Positionen je Industriegruppe |
