@@ -65,7 +65,7 @@ def test_pyramid_trigger():
 
 
 def test_rank_tiers():
-    must = {k: True for k in ["U-universe", "C-02", "A-01", "A-05", "L-01", "B-02", "B-01"]}
+    must = {k: True for k in ["U-universe", "C-02", "A-01", "A-05", "L-01", "B-02", "B-01", "G-05"]}
     should = {"C-03": True, "C-07": True, "A-02": True, "L-01bull": True}
     assert rank({**must, **should}).tier == "A"
     assert rank({**must, "C-03": False, "C-07": False, "A-02": True}).tier == "B"
@@ -75,7 +75,7 @@ def test_rank_tiers():
 
 
 def test_missing_must_caps_tier_unless_allowed():
-    must = {k: True for k in ["U-universe", "C-02", "A-01", "A-05", "L-01", "B-02", "B-01"]}
+    must = {k: True for k in ["U-universe", "C-02", "A-01", "A-05", "L-01", "B-02", "B-01", "G-05"]}
     r = rank({**must, "C-02": None, "A-01": None})
     assert r.tier == "C" and r.incomplete
     assert rank({**must, "C-02": None}, allow_missing_must=True).tier in ("A", "B")

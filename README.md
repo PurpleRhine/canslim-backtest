@@ -14,6 +14,7 @@ Erst rechnet der Code, Claude prüft nur die Endkandidaten. Der Backtest läuft 
 | 1 | `screen/universe.py` | Preis ≥ $15/20, Volumen, Historie | 0 |
 | 2 | `screen/fundamentals.py` + `data/edgar.py` | C und A aus SEC EDGAR, **point-in-time** (nur Werte mit `filed <= Stichtag`) | 0 |
 | 3 | `screen/technicals.py` | RS-Rating (Perzentil), RS-Linie, 52W-Hoch, 50/200-Tage-Linie | 0 |
+| 3b | `screen/groups.py` | Industriegruppen aus SIC-Codes (SEC), Gruppenrang nach 6 Monaten (G-02), Gruppenbestätigung (G-05) | 0 |
 | 4 | `screen/bases.py` | Base-Erkennung, Pivot, Tiefe, Handle, Tightness, Volume Dry-up | 0 |
 | 5 | `screen/ranking.py` | **Tier** (A/B/C nach MUST/SHOULD-Regeln) × **Timing** (near_pivot/building/extended/…) | 0 |
 | 6 | `llm/claude_review.py` | nur Endkandidaten: N-Faktor, Einmaleffekte, Wettbewerber (Batch API) | Tokens |
@@ -58,8 +59,49 @@ streamlit run dashboard/app.py # Dashboard
 - **Fehlende MUST-Daten deckeln das Tier auf C** (z. B. keine EDGAR-Daten, IPO mit < 4 Geschäftsjahren). Nur Demo-Läufe setzen `allow_missing_must`.
 - **Marktzustand startet in `correction`**; erst ein Follow-Through Day erlaubt Käufe (M-24). Der Backtest warnt, wenn weniger als `warmup_days` Index-Historie vor dem Start liegt.
 - **LOSS-03:** Ist der Markt unter Druck bzw. in Korrektur, wird der Stop offener Positionen auf 4 % bzw. 3 % unter Einstand angehoben (nie über einen schon höheren Breakeven-Stop hinweg gesenkt).
-- **Nach der 8-Wochen-Regel** gibt es kein festes Gewinnziel mehr (PROFIT-03, HOLD-01); verkauft wird über die technischen Signale.
+- **Nach der 8-Wochen-Regel** gibt es kein festes Gewinnziel mehr (PROFIT-03, HOLD-01); verkauft wird über die technischen Signale:
+  RS < 70 (WEAK-06), Wochenschluss unter der 10-Wochen-Linie (BRK-05/06) und nach langem Lauf (≥ 18 Wochen) Exhaustion Gap,
+  Climax-Run, Railroad Tracks (SELL-03/04/05) und eine nach unten drehende 200-Tage-Linie (BRK-04). SELL-10 und WEAK-05 sind nur Warnungen.
+- **Industriegruppen (§8):** Gruppe = SIC-Code der SEC (kleine Gruppen zusammengefasst). Ohne Bestätigung durch eine andere
+  Aktie der Gruppe mit RS ≥ 80 (G-05) und in den schwächsten ~10 % der Gruppen (G-02) gibt es höchstens Tier C. Die Codes
+  liegen in `data/sic.json` (erster Screen lädt sie, ~0,13 s je Firma; danach 90 Tage wiederverwendet), die Gruppenrangliste
+  je Lauf in `data/runs/groups_<datum>.parquet`. Der Backtest nutzt `data/sic.json` – ohne sie gibt es dort keine Käufe.
 - **Mindestpreis $15 für alle Börsen** (Abweichung vom Buch: Nasdaq $15 / NYSE $20; einstellbar über `implementation.universe.min_price_usd`, `null` = Buchwerte). Geprüft wird der damals gehandelte Kurs, nicht der split-bereinigte – sonst fielen spätere Split-Aktien wie NVIDIA im Backtest als „Penny Stocks“ heraus.
+
+## Claude-Review (optional)
+
+Mit `implementation.llm.enabled: true` und `ANTHROPIC_API_KEY` in `.env` prüft Claude nach jedem Screen die Watchlist
+(Tier A/B, Near Pivot/Building, höchstens `max_candidates_per_run`): neues Produkt/Management (N-01), Einmaleffekte (C-04),
+Wettbewerber, Warnzeichen. Grundlage sind Auszüge aus dem letzten 10-Q/10-K (Finanzteil + MD&A) von der SEC. Das Ergebnis
+steht im Screen (`llm_review`) und im Terminal (F4, Spalte AI in F3); es ändert kein Tier. Standard ist die Batch API
+(50 % günstiger, Ergebnis kann einige Zeit dauern – der Screen ist vorher schon gespeichert). Token und Kosten je Lauf
+stehen in `data/llm_usage.jsonl` (Terminal F1/F6). Größenordnung mit Haiku 5.5 und Batch: ~25 Kandidaten × ~16.000 Tokens Input plus Antwort ≈ 2–5 Cent je Lauf.
+
+## Fondsregeln (Positionen und Cash)
+
+Rulebook §12.1 „Portfolio“, Werte in `implementation.portfolio` (`config/params.yaml`):
+
+| Regel | Inhalt |
+|---|---|
+| A1/A2 | Erstkauf **20 %** des Kapitals, höchstens **5** Positionen; < 7 % freies Geld → kein Kauf |
+| A3/B3 | Nachkäufe **+10 %** und **+5 %** bei +2–3 % (max. 5 % über Pivot), nicht in Positionen ≥ 30 % |
+| A4 | Rangfolge bei mehreren Breakouts: Tier A vor B, RS, Gruppenrang, Breakout-Volumen |
+| A6 | höchstens **2** Positionen je Industriegruppe |
+| B1/B2 | Gewinner dürfen bis **60 %** wachsen; darüber Teilverkauf auf **50 %** |
+| C3 | Kill-Switch bei **−25 %** vom Höchststand: keine Käufe, bis `canslim resume` |
+| D2 | Marktkorrektur: mindestens **25 % Cash**, Verlierer zuerst, Positionen mit Breakeven-Stop bleiben |
+| E1 | Tausch: fehlt einem Tier-A-Breakout Platz oder Geld, fliegt die schwächste Position ohne Bewegung (≥ 13 Wochen, −3 … +5 %) |
+| E2 | Rückkauf binnen 4 Wochen nach einem Stop, wenn die Aktie die 50-Tage-Linie mit Volumen zurückerobert |
+| F1/F2 | feste Reihenfolge, Käufe nur aus vorhandenem Cash, jede Entscheidung mit Regel-ID im Journal (`data/journal.jsonl`, Terminal F1/F5) |
+
+**Orders bei Alpaca:** alles wird nach Börsenschluss eingestellt und zur nächsten Eröffnung ausgeführt – Verkäufe als
+Market-Order, Käufe als Limit-Order (DAY), Stops als GTC-Stop. Vor jedem Verkauf storniert das System den Stop und wartet
+die Bestätigung ab (sonst lehnt Alpaca den Verkauf ab, weil der Stop die Stücke reserviert). Beim Trimmen wird der Stop
+danach nur für die verbleibenden Stücke neu gesetzt. Ein Order-Fehler stoppt den Lauf nicht, er steht als `order_error`
+im Journal. Der Backtest führt dieselbe Routine mit einem simulierten Broker aus (`backtest/simbroker.py`).
+
+**Ein- und Auszahlungen** verändern das Kapital ohne Handel. Nach einer Auszahlung könnte der Kill-Switch (C3) fälschlich
+auslösen – danach einmal `canslim resume` ausführen, dann zählt der Höchststand ab dem nächsten Lauf neu.
 
 ## Täglicher Check und Trading-Modus
 
@@ -99,8 +141,7 @@ usermod -aG systemd-journal canslim && systemctl restart canslim-terminal.servic
 ```
 Dann `http://<Tailscale-IP>:8502`. Das alte Dashboard (`dashboard/app.py`, Port 8501) bleibt, bis das Terminal es ersetzt.
 
-**Leerzustände, die nur der Kern füllen kann:** Sektor-/Gruppenzuordnung (F1 Exposure, F3 Leader nach Gruppe),
-Trichterstufe „Liquidität“ (wird beim Screen nicht gespeichert), Claude-Review und -Kosten, Base-Beginn/Handle-Details,
+**Leerzustände, die nur der Kern füllen kann:** Trichterstufe „Liquidität“ (wird beim Screen nicht gespeichert), Base-Beginn/Handle-Details,
 Stage-Zählung (M-07), Sektor-ETFs (M-09), Fed-Daten (M-10), Termine der nächsten Quartalszahlen. Im Signalmodus
 hält der Kern keine Positionen und erzeugt deshalb keine Verkaufssignale – geschlossene Trades fürs Journal
 entstehen erst im Paper- oder Live-Modus.
@@ -110,10 +151,12 @@ entstehen erst im Paper- oder Live-Modus.
 - [ ] **Survivorship Bias:** Alpaca liefert nur aktive Symbole. Für einen ehrlichen Backtest braucht es delistete Aktien (z. B. Norgate/Sharadar).
 - [ ] Volumen-Feed prüfen (SIP vs. IEX) beim ersten echten Lauf.
 - [ ] Weitere Muster: Double Bottom, High Tight Flag, Ascending Base, Stage-Zählung.
-- [ ] I (institutionelle Eigner, 13F) und Industriegruppen-Ranking (SIC-Codes) ergänzen.
-- [ ] Weitere Verkaufsregeln: Climax-Run, Railroad Tracks, Kanallinie, RS < 70, Gruppen-Wash-over.
-- [ ] Claude-Review: 10-Q-Auszüge für Kandidaten laden und `review_candidates()` in `pipeline/runs.py` anbinden.
-- [ ] `daily_check`: Positionen vom Broker holen, `evaluate_exit()` anwenden, Stop-Orders setzen.
+- [ ] I (institutionelle Eigner, 13F) ergänzen.
+- [x] Industriegruppen-Ranking (SIC-Codes), G-02/G-05. Offen: G-03 (Sektoren mit den meisten neuen Hochs).
+- [x] Verkaufsregeln Climax-Run, Railroad Tracks, RS < 70, 200-Tage-Linie dreht. Offen: Kanallinie (SELL-09),
+  Gruppen-Wash-over (G-07), Split-Run-up (SELL-07), Stage-Zählung (WEAK-03, 12-Wochen-Grenze für Late-stage-Bases).
+- [x] Claude-Review: 10-Q-Auszüge für Kandidaten laden und `review_candidates()` in `pipeline/runs.py` anbinden.
+- [x] `daily_check`: Positionen vom Broker holen, `evaluate_exit()` anwenden, Stop-Orders setzen.
 - [ ] Performance: Backtest über ~6.000 Aktien beschleunigen (Vorfilter, Caching).
 
 ## Struktur
@@ -124,7 +167,7 @@ docs/CANSLIM_Regelwerk.md   Regelwerk mit IDs und Seitenangaben
 src/canslim/
   data/       prices.py (Alpaca/lokal/synthetisch), edgar.py, store.py
   market/     direction.py
-  screen/     universe.py, fundamentals.py, technicals.py, bases.py, ranking.py, screener.py
+  screen/     universe.py, fundamentals.py, technicals.py, groups.py, bases.py, ranking.py, screener.py
   llm/        claude_review.py
   trading/    risk.py, broker.py
   backtest/   engine.py

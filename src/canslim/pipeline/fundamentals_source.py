@@ -24,9 +24,12 @@ class EdgarFundamentals:
         """Firma reicht Berichte bei der SEC ein (ETFs und die meisten Fonds tun das nicht)."""
         return symbol.upper().replace(".", "-") in self._ciks
 
+    def cik(self, symbol: str) -> int | None:
+        return self._ciks.get(symbol.upper().replace(".", "-"))
+
     def frame(self, symbol: str) -> pd.DataFrame | None:
         if symbol not in self._frames:
-            cik = self._ciks.get(symbol.upper().replace(".", "-"))
+            cik = self.cik(symbol)
             if cik is None:
                 self._frames[symbol] = None
             else:

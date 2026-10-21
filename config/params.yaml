@@ -71,6 +71,13 @@ canslim_params:
     min_top_performing_funds_buying_last_qtr: 1   # 1–2 [S.425 R14]
     overowned_warning: true                    # zu viele Institutionen = Risiko [S.196]
 
+  G_groups:
+    total_groups_ibd: 197                      # IBD-Subgruppen [S.324]
+    top_groups: 20                             # bevorzugt Top 20 (≈ Top 10 %) [S.324, S.424 R7]
+    avoid_bottom_groups: 20                    # nie etwas aus den Bottom 20 besitzen [S.324, S.361]
+    ranking_period_months: 6                   # Gruppen-RS nach 6-Monats-Kursperformance [S.325, S.327]
+    confirm_min_other_stocks: 1                # G-05: Bestätigung durch >= 1 andere wichtige Aktie [S.336]
+
   M_market:
     indexes: ["S&P500", "Nasdaq Composite", "DJIA", "NYSE Composite"]
     distribution_day:
@@ -167,6 +174,15 @@ canslim_params:
     pe_expansion_sell_pct: 100             # KGV seit Base-Breakout +100 % [S.250]
     price_target_pe_multiplier: 2.0        # (1,3 bei Schwab-Bsp. 2,3) [S.167]
 
+  exit_signals:                            # §7.3–7.5
+    extended_min_weeks_early_stage: 18     # SELL-03: "extended" ab 18 Wochen aus 1st/2nd-stage-Base [S.263]
+    extended_min_weeks_late_stage: 12      # bzw. 12 Wochen aus Late-stage-Base [S.263]
+    climax_up_days: [[7, 8], [8, 10]]      # SELL-04: 7 von 8 bzw. 8 von 10 Tagen up [S.263]
+    above_200d_ma_pct: [70, 100]           # SELL-10: Kurs 70–100 %+ über der 200-Tage-Linie [S.264]
+    decline_from_peak_check_pct: 8         # WEAK-05: ab −8 % vom Peak prüfen [S.268–269]
+    decline_from_peak_sell_pct: [12, 15]   # Verkauf erwägen > 12 bzw. 15 %
+    dull_after_weeks: 13                   # PROFIT-09: nach 13 Wochen ohne Bewegung Verkauf erwägen [S.270]
+
   portfolio:
     max_positions_by_capital_usd:
       "<=3000": 2
@@ -209,6 +225,11 @@ implementation:
     tight_weekly_close_pct: 1.5
     dry_up_volume_ratio: 0.6
     handle_invalid_depth_pct: 15           # tieferes "Handle" ist ein Rücksetzer in der Base (Buch: 8–12 % normal, ~20 % zu weit)
+  groups:
+    sic_refresh_days: 90                   # SIC-Codes (SEC-Stammdaten) so lange wiederverwenden
+    min_members: 3                         # kleinere SIC-Gruppen werden auf 3 bzw. 2 Stellen zusammengefasst (G-11)
+    perf_days: 126                         # 6 Monate in Handelstagen (G-02)
+    confirm_min_rs: 80                     # G-05: "wichtige" Aktie = anderes Gruppenmitglied mit RS >= 80 (L-01)
   ranking:
     near_pivot_max_pct: 5.0
     building_base_max_below_pivot_pct: 15.0
@@ -216,12 +237,37 @@ implementation:
   exit:
     tight_stop_pct_under_pressure: 4       # LOSS-03 (3–4 %): Stop-Abstand bei uptrend_under_pressure
     tight_stop_pct_correction: 3           # LOSS-03 / M-41: Stop-Abstand bei correction
+    extended_min_weeks: 18                 # "langer Lauf" für SELL-03/04/05: ohne Stage-Zählung der 1st/2nd-stage-Wert
+    railroad_min_range_mult: 1.5           # SELL-05: beide Wochen-Ranges >= 1,5x Median der 10 Wochen davor ("groß")
+    railroad_range_similarity: 0.75        # kleinere Range >= 75 % der größeren ("ähnlich")
+    railroad_min_volume_mult: 1.5          # beide Wochenvolumen >= 1,5x Ø 10 Wochen davor ("sehr hoch")
+    railroad_max_close_gain_pct: 1.0       # 2. Woche schließt höchstens 1 % über der 1. ("nur leicht im Plus")
+    brk04_prior_rise_days: 126             # BRK-04: 200-Tage-Linie stieg die 6 Monate davor ("nach langem Anstieg")
+  portfolio:                               # Fondsregeln (Regelwerk §12.1 „Portfolio“); Prozent = Anteil am Gesamtkapital (Equity)
+    first_buy_pct: 20                      # A1: Erstkauf 20 % beim Breakout
+    min_buy_pct: 7                         # A1: weniger freies Geld als 7 % -> kein Kauf (keine Mini-Positionen)
+    add_pcts: [10, 5]                      # A3: Nachkäufe +10 % und +5 % (BUY-07: jeder kleiner als der vorige)
+    max_positions: 5                       # A2: höchstens 5 Positionen (Buch PF-01: 4–6; kleine Konten weniger)
+    max_per_group: 2                       # A6: höchstens 2 Positionen je Industriegruppe
+    no_add_above_pct: 30                   # B3: kein Nachkauf in eine Position >= 30 %
+    max_weight_pct: 60                     # B1/B2: über 60 % des Kapitals ...
+    trim_to_pct: 50                        # ... auf 50 % zurück verkaufen
+    kill_switch_drawdown_pct: 25           # C3: Konto −25 % vom Höchststand -> keine Käufe, bis `canslim resume`
+    swap_flat_range_pct: [-3, 5]           # E1: "ohne Bewegung" = Ergebnis zwischen −3 % und +5 % nach 13 Wochen
+    reentry_weeks: 4                       # E2: Rückkauf nach Stop nur innerhalb von 4 Wochen ...
+    reentry_min_volume_pct: 0              # ... beim Schluss über der 50-Tage-Linie (≈ 10-Wochen-Linie) mit Volumen über Ø
+    reentry_limit_above_close_pct: 3       # Limit für den Rückkauf: höchstens 3 % über dem Signal-Schluss
   llm:
     enabled: false                         # erst einschalten, wenn API-Key gesetzt
     cheap_model: "claude-haiku-5-5"
     strong_model: "claude-sonnet-5-5"
     max_candidates_per_run: 25
-    use_batch_api: true
+    use_batch_api: true                    # 50 % günstiger, Ergebnis kann bis zu einigen Stunden dauern
+    max_document_chars: 60000              # Auszug aus dem letzten 10-Q/10-K (Finanzteil + MD&A) je Kandidat
+    prices_usd_per_mtok:                   # [Input, Output] in USD je 1 Mio. Tokens (Stand 10/2026), nur für die Kostenanzeige
+      claude-haiku-5-5: [0.10, 0.50]
+      claude-sonnet-5-5: [2.00, 10.00]
+      claude-opus-5-5: [4.00, 20.00]
   schedule:
     timezone: "America/New_York"
     daily_run_time: "20:40"                # nach Ende der Nachbörse (Tagesvolumen vollständig)

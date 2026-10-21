@@ -20,7 +20,11 @@ CHECK_TEXT = {"U-universe": "Universum: Preis, Volumen, Historie", "C-02+": "Q-E
               "B-handle_upper_half": "Handle in der oberen Hälfte der Base", "B-handle_depth": "Handle-Tiefe ≤ 12 %",
               "B-handle_above_10w": "Handle über der 10-Wochen-Linie", "B-05_tight": "Tightness: enge Wochenschlüsse",
               "B-06_dry_up": "Volume Dry-up am Base-Tief/Handle", "B-08_depth": "Base-Tiefe ≤ 35 % (nicht wide & loose)",
-              "B-09_not_v": "keine V-Form (rechte Seite ≥ 3 Wochen)"}
+              "B-09_not_v": "keine V-Form (rechte Seite ≥ 3 Wochen)",
+              "G-02": "Gruppe in den Top ~10 % (6-Monats-Performance)",
+              "G-02_bottom": "Warnung: Gruppe in den schwächsten ~10 % (G-02)",
+              "G-05": "Gruppenbestätigung: weitere Aktie der Gruppe mit RS ≥ 80"}
+WARN_TRUE = {"C-11_decel_warning", "G-02_bottom"}   # Warnungen: True ist schlecht
 RANGES = {"3M": 3, "6M": 6, "1J": 12}
 
 
@@ -53,7 +57,7 @@ def render() -> None:
         _chart(sym, b, row, trades, qp.get("trade"), acct)
     with right:
         _plan(b, row, acct, state)
-        _claude()
+        _claude(row)
     a, m, c = st.columns([1.8, 1, 1])
     with a:
         _quarters(root, sym, row)
@@ -218,10 +222,12 @@ def _plan(b: pd.DataFrame, row: dict | None, acct, state) -> None:
             ("Volumen heute", f"{ui.pct(vol, 0)} (min. +{min_vol} %)", "up" if pd.notna(vol) and vol >= min_vol else "dn"),
             ("Markt", "Aufwärtstrend ✓" if ok_m else "keine Neukäufe ✕ (BUY-01)", "up" if ok_m else "dn"),
             ("Kauf zur nächsten Eröffnung", f"Limit {ui.num(p['zone'][1])}", ""),
-            (f"1. Tranche (50 %, max. {p['n_max']} Pos.)", f"{p['tranche_qty']} Stk · {ui.usd(p['tranche_usd'])}", ""),
-            ("Nachkauf ab +2 % / +3 %", " / ".join(ui.num(x, 2) for x in p["adds"]) + f" (max. {ui.num(p['zone'][1])})", ""),
+            (f"Erstkauf ({ui.num(p['first_pct'], 0)} %, max. {p['n_max']} Pos.)",
+             f"{p['tranche_qty']} Stk · {ui.usd(p['tranche_usd'])}", ""),
+            ("Nachkauf " + " / ".join(f"+{ui.num(a, 0)} %" for a in p["add_pcts"]) + " ab +2 % / +3 %",
+             " / ".join(ui.num(x, 2) for x in p["adds"]) + f" (max. {ui.num(p['zone'][1])})", ""),
             (f"Stop −{ui.num(p['stop_pct'], 0)} % (GTC)", ui.num(p["stop"]), "dn"),
-            ("Risiko 1. Tranche", f"{ui.usd(p['risk_usd'])} · {ui.pct(p['risk_pct'], 2, False)} Equity", "amb"),
+            ("Risiko Erstkauf", f"{ui.usd(p['risk_usd'])} · {ui.pct(p['risk_pct'], 2, False)} Equity", "amb"),
             ("Ziel +20 / +25 %", " / ".join(ui.num(x, 1) for x in p["targets"]), "up"),
             (f"8-Wochen-Regel, falls ≥ +{ew.get('trigger_gain_pct', 20)} % in {ew.get('trigger_within_weeks', 3)} Wo.",
              f"≥ {ui.num(p['targets'][0], 1)}", "blu")]
@@ -229,9 +235,35 @@ def _plan(b: pd.DataFrame, row: dict | None, acct, state) -> None:
     ui.html_panel("Kaufplan", "Regeln BUY-02…07, LOSS-01 · nur Anzeige", ui.kv(rows) + note)
 
 
-def _claude() -> None:
-    ui.html_panel("Claude-Review", "", ui.empty("Kein Claude-Review gespeichert: Der Kern legt noch keine "
-                                                "Review-Ergebnisse ab (N-Faktor, Einmaleffekte, Wettbewerber)."))
+def _claude(row: dict | None) -> None:
+    rv = (row or {}).get("llm_review")
+    if not isinstance(rv, dict) or not rv:
+        ui.html_panel("Claude-Review", "", ui.empty(
+            "Kein Claude-Review für diese Aktie. Geprüft werden nur Tier A/B nahe am Pivot, wenn "
+            "`implementation.llm.enabled` an ist und ANTHROPIC_API_KEY gesetzt ist."))
+        return
+    if "error" in rv or "skipped" in rv:
+        ui.html_panel("Claude-Review", rv.get("report", ""), ui.empty(f"Kein Ergebnis: {rv.get('error') or rv.get('skipped')}"))
+        return
+    n, o = rv.get("n_new_factor") or {}, rv.get("one_time_items") or {}
+    yes_no = {True: ("ja", "up"), False: ("nein", "amb"), None: ("unklar", "mut")}
+    n_txt, n_c = yes_no[n.get("present")]
+    o_txt, o_c = {True: ("ja", "amb"), False: ("nein", "up"), None: ("unklar", "mut")}[o.get("present")]
+    rows = [("N-Faktor (N-01)", f"{n_txt}{' · ' + n['type'] if n.get('type') else ''}", n_c),
+            ("Einmaleffekte (C-04)", o_txt, o_c)]
+    if o.get("adjusted_eps_yoy_pct") is not None:
+        rows.append(("EPS bereinigt ggü. Vorjahr", ui.pct(o["adjusted_eps_yoy_pct"], 0), ""))
+    rows.append(("Wettbewerber", ", ".join(rv.get("competitors") or []) or "—", "mut"))
+    body = ui.kv(rows)
+    notes = [rv.get("summary_de") or "", f"Beleg N: {n.get('evidence')}" if n.get("evidence") else "",
+             f"Einmaleffekte: {o.get('description')}" if o.get("present") and o.get("description") else ""]
+    notes += [f"⚠ {f}" for f in rv.get("red_flags") or []]
+    body += "".join(f'<div class="t-note" style="padding:4px 12px;white-space:normal">{ui.esc(t)}</div>' for t in notes if t)
+    src = f"{rv.get('report', '')} · eingereicht {rv.get('filed', '—')}"
+    if rv.get("url"):
+        body += (f'<div class="t-note" style="padding:4px 12px 10px"><a href="{ui.esc(rv["url"])}" target="_blank">'
+                 f'Quelle: {ui.esc(src)}</a> · nur Hinweis, ändert kein Tier</div>')
+    ui.html_panel("Claude-Review", rv.get("report", ""), body)
 
 
 def _quarters(root: str, sym: str, row: dict | None) -> None:
@@ -294,7 +326,7 @@ def _checks(row: dict | None) -> None:
     for k, v in row["checks"].items():
         rid = k.split("_")[0].replace("+", "").replace("bull", "")
         text = CHECK_TEXT.get(k) or texts.get(k) or texts.get(rid) or k
-        if k == "C-11_decel_warning":       # Warnung: True ist schlecht
+        if k in WARN_TRUE:
             g, c = ("✕", "dn") if v else ("●", "up") if v is not None else ("–", "mut")
         else:
             g, c = ui.rule_glyph(v)

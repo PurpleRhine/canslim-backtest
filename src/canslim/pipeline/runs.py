@@ -17,8 +17,10 @@ from canslim.data import store
 from canslim.data.prices import AlpacaPriceProvider, PriceProvider, SyntheticPriceProvider
 from canslim.data.sync import sync_bars
 from canslim.market.direction import compute_market_timeline
+from canslim.screen.groups import group_table
 from canslim.screen.screener import screen_universe
 from canslim.screen.technicals import add_indicators, rs_line, rs_ratings
+from canslim.screen.universe import universe_filter
 
 log = logging.getLogger(__name__)
 LOOKBACK_DAYS = 600  # genug für 52W-Hoch, 200-Tage-Linie, 65-Wochen-Base
@@ -44,6 +46,46 @@ def make_fundamentals():
     from canslim.pipeline.fundamentals_source import EdgarFundamentals
 
     return EdgarFundamentals(EdgarClient(s.sec_user_agent))
+
+
+DEMO_SIC = [("3674", "Semiconductors & Related Devices"), ("7372", "Services-Prepackaged Software"),
+            ("2834", "Pharmaceutical Preparations"), ("6022", "State Commercial Banks"),
+            ("5961", "Retail-Catalog & Mail-Order Houses")]
+
+
+def demo_sic_map(symbols: list[str]) -> dict[str, dict]:
+    """Feste Branchen für synthetische Symbole, damit Demo-Läufe die Gruppenlogik durchlaufen."""
+    return {s: {"sic": DEMO_SIC[i % len(DEMO_SIC)][0], "name": DEMO_SIC[i % len(DEMO_SIC)][1]}
+            for i, s in enumerate(sorted(symbols))}
+
+
+def load_sic_map(symbols: list[str], fundamentals=None) -> dict[str, dict]:
+    """SIC-Codes für die Industriegruppen: aus data/sic.json, fehlende bzw. alte Einträge von der SEC
+    (eine Anfrage je Firma, ~8/s). Ohne SEC-Zugang nur der gespeicherte Stand."""
+    cached = store.load_sic_map()
+    if fundamentals is not None:
+        max_age = pd.Timedelta(days=P("implementation", "groups", "sic_refresh_days", default=90))
+        today = pd.Timestamp(market_today())
+        todo = [s for s in symbols if s not in cached
+                or today - pd.Timestamp(cached[s].get("fetched", "1970-01-01")) > max_age]
+        if todo:
+            log.info("SIC-Codes: %d Firmen von der SEC laden (~%d s)", len(todo), len(todo) * 0.13)
+        for i, sym in enumerate(todo, 1):
+            cik = fundamentals.cik(sym)
+            if cik is None:
+                continue
+            try:
+                sic, name = fundamentals.client.sic(cik)
+            except Exception as e:  # noqa: BLE001 – eine Firma darf fehlen, die Gruppe bleibt dann offen
+                log.warning("SIC %s: %s", sym, e)
+                continue
+            cached[sym] = {"sic": sic, "name": name, "fetched": today.date().isoformat()}
+            if i % 500 == 0:
+                store.save_sic_map(cached)
+                log.info("SIC-Codes: %d/%d", i, len(todo))
+        if todo:
+            store.save_sic_map(cached)
+    return {s: cached[s] for s in symbols if s in cached and cached[s].get("sic")}
 
 
 def _load_prices(provider: PriceProvider, as_of: date, symbols: list[str] | None = None) -> dict[str, pd.DataFrame]:
@@ -77,16 +119,67 @@ def full_screen(as_of: date | None = None, demo: bool = False, symbols: list[str
     state = market.state_on(last_day).value
 
     exchanges = exchanges or store.load_exchanges()
+    # Industriegruppen: SIC-Codes nur für Aktien, die den Universumsfilter bestehen (nur sie zählen als Mitglieder)
+    in_universe = [s for s, i in ind.items() if len(i) and universe_filter(i, exchanges.get(s))["pass"]]
+    sic_map = demo_sic_map(list(ind)) if demo else load_sic_map(in_universe, fundamentals)
+    groups = group_table(last_day, ind, sic_map, exchanges)
+    log.info("Industriegruppen: %d Gruppen, %d Aktien zugeordnet", len(groups.table), len(groups.members))
     # Demo: keine Fundamentaldaten -> fehlende C/A-Werte dürfen das Tier nicht deckeln
     res = screen_universe(last_day, ind, rs, state, fundamentals, rsl,
-                          exchanges, allow_missing_must=True if demo else None)
+                          exchanges, allow_missing_must=True if demo else None, groups=groups)
 
-    # Stufe 6 – Claude nur für Endkandidaten (optional)
-    if P("implementation", "llm", "enabled", default=False) and not res.empty:
-        log.info("Claude-Review: TODO – Dokumente (10-Q-Auszüge) für Top-Kandidaten laden und review_candidates() aufrufen")
+    store.save_run(last_day.date(), res, market.summary(last_day), groups.table, groups.members)
+    if not rs.loc[:last_day].empty:
+        store.save_rs(last_day.date(), rs.loc[:last_day].iloc[-1])
 
-    store.save_run(last_day.date(), res, market.summary(last_day))
+    # Stufe 6 – Claude nur für Endkandidaten (optional). Der Lauf ist schon gespeichert: ein Batch kann
+    # dauern, der tägliche Check soll nicht darauf warten.
+    if not demo and P("implementation", "llm", "enabled", default=False) and not res.empty:
+        reviews = review_final_candidates(res, fundamentals, last_day.date())
+        if reviews:
+            res["llm_review"] = res["symbol"].map(lambda s: reviews.get(s, {}))
+            store.save_run(last_day.date(), res, market.summary(last_day), groups.table)
     return res
+
+
+def review_final_candidates(res: pd.DataFrame, fundamentals, as_of: date) -> dict[str, dict]:
+    """Claude-Review (N-Faktor, Einmaleffekte, Wettbewerber) für die Watchlist: Tier A/B, Near Pivot/Building.
+    Dokumente = Auszüge aus dem letzten 10-Q/10-K (filingDate <= as_of). Tokens/Kosten -> data/llm_usage.jsonl."""
+    from canslim.llm.claude_review import Candidate, review_candidates
+    from canslim.llm.documents import report_excerpt
+
+    if fundamentals is None:
+        log.warning("Claude-Review übersprungen: ohne SEC_USER_AGENT keine Dokumente")
+        return {}
+    cfg = P("implementation", "llm", default={})
+    final = res[res["tier"].isin(["A", "B"]) & res["timing"].isin(["near_pivot", "building"])]
+    final = final.head(cfg.get("max_candidates_per_run", 25))
+    cands, meta = [], {}
+    for row in final.itertuples():
+        cik = fundamentals.cik(row.symbol)
+        try:
+            ex = None if cik is None else report_excerpt(fundamentals.client, cik, as_of.isoformat(),
+                                                         cfg.get("max_document_chars", 60_000))
+        except Exception as e:  # noqa: BLE001 – ein fehlendes Dokument darf den Lauf nicht stoppen
+            log.warning("Claude-Review %s: Dokument nicht geladen (%s)", row.symbol, e)
+            ex = None
+        if ex is None:
+            continue
+        text, rep = ex
+        meta[row.symbol] = {"report": f"{rep['form']} {rep.get('period') or ''}".strip(), "filed": rep["filed"],
+                            "url": rep["url"]}
+        metrics = {**(row.fund_metrics or {}), "tier": row.tier, "rs_rating": row.rs_rating,
+                   "group": getattr(row, "group_name", None), "report": meta[row.symbol]["report"]}
+        cands.append(Candidate(row.symbol, rep.get("company") or row.symbol, text, metrics))
+    if not cands:
+        return {}
+    log.info("Claude-Review: %d Kandidaten", len(cands))
+    results, usage = review_candidates(cands)
+    if usage.get("requests"):
+        store.append_llm_usage(as_of, usage)
+        log.info("Claude-Review: %d Anfragen, %s Input-/%s Output-Tokens, ~$%s", usage["requests"],
+                 usage["input_tokens"], usage["output_tokens"], usage["cost_usd"])
+    return {s: {**r, **meta.get(s, {})} for s, r in results.items()}
 
 
 def make_broker():
@@ -123,7 +216,8 @@ def daily_check(as_of: date | None = None, demo: bool = False) -> dict:
     provider = make_price_provider(demo)
 
     held = broker.positions()
-    syms = set(pf.positions) | set(held) | set(pf.pending_buys)
+    # auch ausgestiegene Aktien (Rückkauf E2) und vorgemerkte Tausch-Käufe (E1) brauchen Kurse
+    syms = set(pf.positions) | set(held) | set(pf.pending_buys) | set(pf.exits) | set(pf.swap_buys)
     if watch is not None and not watch.empty:
         syms |= set(watch.query("tier in ['A','B'] and timing in ['near_pivot','building']")["symbol"])
     bars = _load_prices(provider, as_of, sorted(syms) or ["SPY"])
@@ -138,10 +232,16 @@ def daily_check(as_of: date | None = None, demo: bool = False) -> dict:
         return out
 
     ind = {s: add_indicators(b) for s, b in bars.items() if s not in idx_syms}
-    out["events"] = manage_day(pf, broker, summary["state"], ind, watch, last_day)
+    # RS braucht den Querschnitt aller Aktien -> Wert aus dem letzten Screen (Mo/Do), höchstens eine Woche alt
+    rs_last = None if demo else store.load_latest_rs(as_of)
+    rs_today = rs_last[1] if rs_last and (as_of - rs_last[0]).days <= 7 else None
+    groups = {} if demo else store.load_latest_group_members(as_of)
+    out["events"] = manage_day(pf, broker, summary["state"], ind, watch, last_day, rs_today, groups)
     out["positions"] = {s: {"shares": p.shares, "entry": round(p.entry_price, 2), "stop": round(p.stop or 0, 2),
                             "since": p.entry_date.date().isoformat()} for s, p in pf.positions.items()}
     out["pending_buys"] = pf.pending_buys
+    out["pending_sells"] = pf.pending_sells
+    out["halted"] = pf.halted
     if not demo:
         store.save_portfolio(pf)
         store.append_journal(last_day.date(), summary, out["events"])

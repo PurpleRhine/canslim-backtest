@@ -446,9 +446,11 @@ def r_histogram(trades: pd.DataFrame) -> list[tuple[str, int, str]]:
     return out
 
 
-EXIT_LABELS = [("LOSS-01", "LOSS-01 Stop"), ("LOSS-03", "LOSS-03 enger Stop"), ("LOSS-10", "LOSS-10 Breakeven"),
+EXIT_LABELS = [("B2_TRIM", "B2 Trimmen"), ("D2_CASH", "D2 Cash-Quote"), ("PROFIT-09", "E1 Tausch"),
+               ("LOSS-01", "LOSS-01 Stop"), ("LOSS-03", "LOSS-03 enger Stop"), ("LOSS-10", "LOSS-10 Breakeven"),
                ("PROFIT-01", "PROFIT-01 Ziel"), ("BRK-06", "BRK-06 unter 10W"), ("BRK-05", "BRK-05 unter 10W"),
-               ("SELL-03", "SELL-03 Gap"), ("OPEN", "offen")]
+               ("SELL-03", "SELL-03 Gap"), ("SELL-04", "SELL-04 Climax"), ("SELL-05", "SELL-05 Railroad"),
+               ("BRK-04", "BRK-04 200T dreht"), ("WEAK-06", "WEAK-06 RS < 70"), ("OPEN", "offen")]
 
 
 def exit_label(reason: str | None) -> str:
@@ -538,7 +540,13 @@ def open_risk(positions: list[dict], stops: dict[str, float]) -> dict:
 
 def max_positions(equity: float, params: dict) -> int:
     """PF-01 aus params.yaml, gleiche Lesart wie der Kern (trading/risk.max_positions): obere Zahl
-    jeder Spanne; zwischen der letzten Spanne und „> 1 Mio.“ die untere Zahl der Spanne „> 1 Mio.“."""
+    jeder Spanne; zwischen der letzten Spanne und „> 1 Mio.“ die untere Zahl der Spanne „> 1 Mio.“;
+    gedeckelt auf implementation.portfolio.max_positions (A2)."""
+    cap = int(params.get("implementation", {}).get("portfolio", {}).get("max_positions", 5))
+    return min(_book_max_positions(equity, params), cap)
+
+
+def _book_max_positions(equity: float, params: dict) -> int:
     table = params.get("canslim_params", {}).get("portfolio", {}).get("max_positions_by_capital_usd", {})
     finite, above = [], None
     for k, v in table.items():
@@ -559,8 +567,12 @@ def max_positions(equity: float, params: dict) -> int:
 
 
 def buy_plan(pivot: float, close: float, equity: float, params: dict) -> dict:
-    """Kaufplan F4 (reine Anzeige): Kaufzone, 1. Tranche, Nachkäufe, Stop, Ziele, 8-Wochen-Schwelle."""
+    """Kaufplan F4 (reine Anzeige), gleiche Größen wie der Kern (trading/manager): Erstkauf A1 am Limit
+    bemessen, Nachkäufe A3, Stop, Ziele, 8-Wochen-Schwelle."""
     cp = params.get("canslim_params", {})
+    pf = params.get("implementation", {}).get("portfolio", {})
+    first_pct = float(pf.get("first_buy_pct", 20))
+    add_pcts = [float(x) for x in pf.get("add_pcts", [10, 5])]
     chase = float(cp.get("entry", {}).get("max_chase_above_pivot_pct", 5))
     adds = cp.get("entry", {}).get("pyramid_first_add_trigger_pct", [2.0, 3.0])
     stop_pct = float(cp.get("exit_loss", {}).get("max_loss_pct", 8))
@@ -568,9 +580,10 @@ def buy_plan(pivot: float, close: float, equity: float, params: dict) -> dict:
     n_max = max_positions(equity, params)
     limit = pivot * (1 + chase / 100)
     entry = min(max(close, pivot), limit)
-    first = math.floor(equity / n_max * 0.5 / entry) if entry else 0
+    first = math.floor(equity * first_pct / 100 / limit) if limit else 0
     stop = entry * (1 - stop_pct / 100)
     return {"pivot": pivot, "zone": (pivot, limit), "entry": entry, "n_max": n_max, "tranche_qty": first,
+            "first_pct": first_pct, "add_pcts": add_pcts,
             "tranche_usd": first * entry, "adds": [entry * (1 + a / 100) for a in adds], "stop": stop,
             "risk_usd": first * (entry - stop), "risk_pct": first * (entry - stop) / equity * 100 if equity else np.nan,
             "targets": [entry * (1 + t / 100) for t in targets], "chase_pct": chase, "stop_pct": stop_pct}
@@ -754,6 +767,53 @@ def climax_runs(bars: dict[str, pd.DataFrame], symbols: list[str]) -> list[str]:
 
 
 # --------------------------------------------------------------------------- Screener (F3)
+def leaders_by_group(run: pd.DataFrame, top: int = 6) -> list[tuple[str, int]]:
+    """F3: Anzahl Tier-A/B-Aktien je Industriegruppe (Gruppe aus dem Screen, G-02/G-05)."""
+    if run is None or run.empty or "group_name" not in run:
+        return []
+    ab = run[run["tier"].isin(["A", "B"]) & run["group_name"].notna()]
+    return [(str(k), int(v)) for k, v in ab.groupby("group_name").size().sort_values(ascending=False).head(top).items()]
+
+
+def symbol_groups(run: pd.DataFrame | None, sic_map: dict[str, dict] | None) -> dict[str, str]:
+    """Symbol -> Gruppenname: Gruppe aus dem letzten Screen, sonst Branchenname aus data/sic.json."""
+    out = {s: str(v.get("name") or f"SIC {v['sic']}") for s, v in (sic_map or {}).items() if v.get("sic")}
+    if run is not None and not run.empty and "group_name" in run:
+        g = run.dropna(subset=["group_name"])
+        out.update(dict(zip(g["symbol"], g["group_name"].astype(str))))
+    return out
+
+
+def exposure_by_group(positions: list[dict], equity: float, groups: dict[str, str]) -> list[tuple[str, float, int]]:
+    """F1: (Gruppe, % Equity, Anzahl Positionen), größte zuerst; ohne Zuordnung unter „ohne Gruppe“."""
+    if not positions or not equity:
+        return []
+    agg: dict[str, list[float]] = {}
+    for p in positions:
+        if pd.isna(p.get("price")):
+            continue
+        name = groups.get(p["symbol"], "ohne Gruppe")
+        a = agg.setdefault(name, [0.0, 0])
+        a[0] += p["qty"] * p["price"] / equity * 100
+        a[1] += 1
+    return sorted(((k, v[0], int(v[1])) for k, v in agg.items()), key=lambda x: -x[1])
+
+
+def review_n_factor(review) -> bool | None:
+    """Claude-Review: N-Faktor erkannt (True/False) oder None (kein Review, Fehler, keine Aussage)."""
+    if not isinstance(review, dict) or not review or "error" in review or "skipped" in review:
+        return None
+    present = (review.get("n_new_factor") or {}).get("present")
+    return None if present is None else bool(present)
+
+
+def llm_cost_month(usage: list[dict], today: pd.Timestamp) -> tuple[float | None, int]:
+    """Claude-Kosten und Anfragen im laufenden Monat (data/llm_usage.jsonl); Kosten None ohne Preisangabe."""
+    rows = [u for u in usage if str(u.get("date", ""))[:7] == today.strftime("%Y-%m")]
+    costs = [u["cost_usd"] for u in rows if u.get("cost_usd") is not None]
+    return (sum(costs) if costs else None), sum(int(u.get("requests") or 0) for u in rows)
+
+
 def funnel(run: pd.DataFrame, universe_size: int | None) -> list[tuple[str, int | None, str]]:
     """Trichter: (Stufe, Anzahl oder None = nicht gespeichert, Beschreibung)."""
     if run is None or run.empty:

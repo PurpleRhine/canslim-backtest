@@ -19,7 +19,12 @@ EVENT_LABELS = {"buy_order": ("KAUFORDER", "up"), "buy_filled": ("KAUF", "up"), 
                 "sell": ("VERKAUF", "dn"), "position_closed": ("GESCHLOSSEN", "dn"), "stop_set": ("STOP ↑", "blu"),
                 "warning": ("WARNUNG", "amb"), "buy_expired": ("VERFALLEN", "mut"), "position_adopted": ("ÜBERNOMMEN", "mut"),
                 "distribution_day": ("DIST. DAY", "amb"), "follow_through_day": ("FTD", "up"),
-                "market_in_correction": ("KORREKTUR", "dn"), "screen": ("SCREEN", "mut")}
+                "market_in_correction": ("KORREKTUR", "dn"), "screen": ("SCREEN", "mut"),
+                "trim": ("TRIMMEN", "amb"), "trim_filled": ("GETRIMMT", "amb"), "kill_switch": ("KILL-SWITCH", "dn"),
+                "buys_blocked": ("KÄUFE GESPERRT", "dn"), "cash_quota_open": ("CASH-QUOTE", "amb"),
+                "skipped_group_limit": ("GRUPPE VOLL", "mut"), "skipped_no_slot": ("KEIN PLATZ", "mut"),
+                "skipped_no_cash": ("KEIN CASH", "mut"), "swap_buy_dropped": ("TAUSCH VERWORFEN", "mut"),
+                "order_error": ("ORDER-FEHLER", "dn")}
 
 
 def render() -> None:
@@ -43,7 +48,7 @@ def render() -> None:
     with left:
         _watchlist(root)
     with right:
-        _exposure(acct)
+        _exposure(root, acct)
     _footer(root)
 
 
@@ -121,6 +126,10 @@ def _equity_chart(root: str, acct: dict | None, tl) -> None:
 # --------------------------------------------------------------------------- Ereignisse
 def _alerts(root: str, acct: dict | None, tl) -> None:
     events: list[tuple[pd.Timestamp, str, str]] = []
+    if D.portfolio(root).get("halted"):
+        ui.html_panel("Kill-Switch aktiv (C3)", "keine Käufe", ui.empty(
+            "Das Konto liegt mehr als den eingestellten Prozentsatz unter seinem Höchststand. Verkaufsregeln laufen "
+            "weiter, Käufe sind gesperrt. Freigeben auf dem Server: `canslim resume`."))
     for day in D.journal(root)[-15:]:
         for e in day.get("events", []):
             if e.get("type") in ("no_data",):
@@ -174,6 +183,16 @@ def _event_text(e: dict) -> str:
         return f"{s} {e.get('qty')} Stk @ {ui.num(e.get('price'))}"
     if t == "warning":
         return f"{s} {e.get('signal')}"
+    if t == "trim":
+        return f"{s} {e.get('qty')} Stk · {ui.pct(e.get('weight_pct'), 1, False)} -> {e.get('target_pct')} % (B2)"
+    if t == "kill_switch":
+        return f"Konto {ui.usd(e.get('equity'))} · Höchststand {ui.usd(e.get('peak'))} · `canslim resume` zum Freigeben"
+    if t == "cash_quota_open":
+        return f"Cash {ui.pct(e.get('cash_pct'), 1, False)} – Rest mit Breakeven-Schutz (D2)"
+    if t == "order_error":
+        return f"{s} {e.get('error', '')}"
+    if t.startswith("skipped"):
+        return f"{s} {e.get('group') or ''}".strip()
     return s
 
 
@@ -249,18 +268,29 @@ def _watchlist(root: str) -> None:
                             "BASE", "WO.", "TIEFE"], rows))
 
 
-def _exposure(acct: dict | None) -> None:
+def _exposure(root: str, acct: dict | None) -> None:
     if not acct:
         ui.html_panel("Exposure nach Sektor", "% Equity", ui.empty("Alpaca nicht verbunden."))
         return
     eq = acct["equity"] or np.nan
     weights = [(p["symbol"], p["qty"] * p["price"] / eq * 100) for p in acct["positions"]]
     biggest = max(weights, key=lambda x: x[1]) if weights else None
-    body = ui.empty("Sektor-/Gruppenzuordnung fehlt: Der Kern lädt keine SIC-Codes bzw. Industriegruppen (G-Regeln). "
-                    "Sobald er sie speichert, erscheint hier die Aufteilung.")
-    body += ui.kv([("Cash", ui.pct(acct["cash"] / eq * 100, 1, False), ""),
-                   ("Größte Einzelposition", f"{biggest[0]} {ui.pct(biggest[1], 1, False)}" if biggest else "—", "")])
-    ui.html_panel("Exposure nach Sektor", "% Equity", body)
+    lr = D.latest_run(root)
+    groups = A.symbol_groups(lr[1] if lr else None, D.load_sic_safe(root))
+    expo = A.exposure_by_group(acct["positions"], acct["equity"], groups)
+    if not acct["positions"]:
+        body = ui.empty("Keine offenen Positionen.")
+    elif not groups:
+        body = ui.empty("Gruppenzuordnung fehlt: data/sic.json entsteht beim nächsten `canslim screen`.")
+    else:
+        mx = max(w for _, w, _ in expo) or 1
+        body = ui.bar_rows([(name, w / mx, "#5DB4FF", ui.pct(w, 1, False), "", "") for name, w, _ in expo], three=True)
+    same = max(expo, key=lambda x: x[2]) if expo else None
+    rows = [("Cash", ui.pct(acct["cash"] / eq * 100, 1, False), ""),
+            ("Größte Einzelposition", f"{biggest[0]} {ui.pct(biggest[1], 1, False)}" if biggest else "—", "")]
+    if same and same[2] >= 2 and same[0] != "ohne Gruppe":
+        rows.append(("Positionen in derselben Gruppe", f"{same[2]} ({same[0]})", "amb"))
+    ui.html_panel("Exposure nach Sektor", "% Equity", body + ui.kv(rows))
 
 
 def _footer(root: str) -> None:
@@ -274,7 +304,8 @@ def _footer(root: str) -> None:
     j = D.journal(root)
     if j:
         parts.append(f"Täglicher Check: zuletzt {ui.date_de(pd.Timestamp(j[-1]['date']))}")
-    parts.append("Claude-API: keine Kostendaten (Kern speichert keine)")
+    cost, n = A.llm_cost_month(D.llm_usage_safe(root), pd.Timestamp.now(tz="America/New_York"))
+    parts.append(f"Claude-API Monat: {ui.usd(cost, 2)} · {n} Anfragen" if n else "Claude-API: in diesem Monat nicht genutzt")
     if D.is_demo():
         parts.append("Alle Werte: DEMO-DATEN")
     ui.footer(parts)

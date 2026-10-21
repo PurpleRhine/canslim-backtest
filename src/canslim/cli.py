@@ -5,6 +5,7 @@
     canslim market   [--demo]
     canslim backtest [--demo] --start 2020-01-01 --end 2024-12-31
     canslim check-bars [--symbols SPY,QQQ,AAPL] [--days 5]   (Alpaca-Tageskerzen vs. Minutenbalken)
+    canslim resume                                           (Kill-Switch C3 aufheben, Höchststand neu ab heute)
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ def main(argv: list[str] | None = None) -> None:
     cb = sub.add_parser("check-bars")
     cb.add_argument("--symbols", default="SPY,QQQ,DIA,AAPL,NVDA")
     cb.add_argument("--days", type=int, default=5)
+    sub.add_parser("resume", help="Kill-Switch (C3) aufheben; der Höchststand wird beim nächsten Lauf neu gesetzt")
     for name in ("screen", "daily", "market", "backtest"):
         p = sub.add_parser(name)
         p.add_argument("--demo", action="store_true", help="synthetische Daten, keine Keys nötig")
@@ -65,6 +67,15 @@ def main(argv: list[str] | None = None) -> None:
         tl = compute_market_timeline({k: v for k, v in bars.items() if k in ("SPY", "QQQ", "DIA")})
         print(json.dumps(tl.summary(), indent=2, default=str))
 
+    elif args.cmd == "resume":
+        from canslim.data import store
+
+        pf = store.load_portfolio()
+        print(f"Kill-Switch war {'AKTIV' if pf.halted else 'nicht aktiv'} (Höchststand {pf.equity_peak}).")
+        pf.halted, pf.equity_peak = False, None
+        store.save_portfolio(pf)
+        print("Aufgehoben: Käufe wieder erlaubt; der Höchststand startet beim nächsten täglichen Check neu.")
+
     elif args.cmd == "check-bars":
         from canslim.config import load_secrets
         from canslim.data.verify import check_bars
@@ -98,7 +109,20 @@ def main(argv: list[str] | None = None) -> None:
 
             fund = make_fundamentals()
         cfg = BacktestConfig(start=start, end=end, allow_missing_must=args.demo)
-        res = run_backtest(bars, cfg, fund, exchanges=None if args.demo else store.load_exchanges())
+        if args.demo:
+            from canslim.pipeline.runs import demo_sic_map
+
+            sic_map = demo_sic_map(list(bars))
+        else:
+            from canslim.pipeline.runs import load_sic_map
+
+            # alle Symbole der Kursablage: auch Aktien, die nur früher im Universum waren, brauchen ihre Gruppe
+            sic_map = load_sic_map(sorted(bars), fund)
+            if not sic_map:
+                logging.warning("Keine SIC-Codes (data/sic.json) – erst 'canslim screen' laufen lassen. "
+                                "Ohne Gruppen fehlt G-05 (MUST): höchstens Tier C, also keine Käufe.")
+        res = run_backtest(bars, cfg, fund, exchanges=None if args.demo else store.load_exchanges(),
+                           sic_map=sic_map)
         out = store.runs_dir() / f"backtest_{start.date()}_{end.date()}"
         res.equity.to_frame().to_parquet(out.with_suffix(".equity.parquet"))
         res.trades.to_parquet(out.with_suffix(".trades.parquet"))

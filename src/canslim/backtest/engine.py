@@ -1,13 +1,13 @@
 """Backtest – ohne Claude, ohne Lookahead.
 
 Ablauf je Handelstag t:
-    1. Offene Orders von t-1 zum Eröffnungskurs von t ausführen (+ Slippage).
-    2. Intraday-Stops: Tief <= Stop -> Ausführung zu min(Open, Stop).
-    3. Nach Börsenschluss t (nur Daten <= t):
+    1. Orders vom Vorabend am Tag t ausführen (SimBroker: Verkäufe zur Eröffnung, Limit-Käufe, Stops im
+       Tagesverlauf – wie Alpaca).
+    2. Nach Börsenschluss t (nur Daten <= t):
          - Marktzustand
-         - an Screening-Tagen (Standard Mo + Do): Watchlist neu aufbauen
-         - Watchlist: Breakout heute? -> Kauforder für t+1 (nur im confirmed_uptrend, BUY-01)
-         - Positionen: Exit-Signale -> Verkaufsorder für t+1; Pyramiding (nur im confirmed_uptrend)
+         - an Screening-Tagen (Standard Mo + Do): Industriegruppen und Watchlist neu aufbauen
+         - trading.manager.manage_day: DIESELBE Positionsverwaltung wie im Live-Betrieb (Fondsregeln
+           A1–F2: Verkaufsregeln, Trimmen, Cash-Quote, Kill-Switch, Nachkäufe, Käufe, Tausch, Rückkauf)
 Fundamentaldaten kommen über fundamentals_fn(symbol, as_of), die nur Werte mit filed <= as_of
 liefern darf (siehe data/edgar.py).
 
@@ -25,13 +25,13 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
+from canslim.backtest.simbroker import SimBroker
 from canslim.config import P
 from canslim.market.direction import compute_market_timeline
-from canslim.screen import bases as B
+from canslim.screen.groups import group_table
 from canslim.screen.screener import FundamentalsFn, screen_universe
-from canslim.screen.technicals import add_indicators, rs_line, rs_ratings, weekly
-from canslim.trading.risk import (PYRAMID_TRANCHES, Position, evaluate_exit, initial_stop,
-                                  max_positions, pyramid_signal)
+from canslim.screen.technicals import add_indicators, rs_line, rs_ratings
+from canslim.trading.manager import Portfolio, manage_day
 
 log = logging.getLogger(__name__)
 
@@ -54,6 +54,7 @@ class BacktestResult:
     trades: pd.DataFrame
     screens: dict[pd.Timestamp, pd.DataFrame] = field(default_factory=dict)
     market_states: pd.Series | None = None
+    journal: list[dict] = field(default_factory=list)   # Ereignisse von manage_day je Tag (wie data/journal.jsonl)
 
     def stats(self) -> dict:
         eq = self.equity.dropna()
@@ -81,7 +82,9 @@ class BacktestResult:
 
 def run_backtest(bars: dict[str, pd.DataFrame], cfg: BacktestConfig,
                  fundamentals_fn: FundamentalsFn | None = None,
-                 exchanges: dict[str, str] | None = None) -> BacktestResult:
+                 exchanges: dict[str, str] | None = None,
+                 sic_map: dict[str, dict] | None = None) -> BacktestResult:
+    """sic_map: Symbol -> {sic, name} für die Industriegruppen (G-02/G-05, A6); None -> G-Regeln nicht geprüft."""
     idx_syms = [s for s in cfg.index_symbols if s in bars]
     if not idx_syms:
         raise ValueError("Mindestens ein Index-Proxy (z. B. SPY) wird benötigt.")
@@ -98,104 +101,41 @@ def run_backtest(bars: dict[str, pd.DataFrame], cfg: BacktestConfig,
     rsl = {s: rs_line(b["close"], ref_close) for s, b in stocks.items()}
 
     dates = bars[idx_syms[0]].loc[cfg.start : cfg.end].index
-    cash, slip = cfg.initial_equity, cfg.slippage_bps / 10_000
-    positions: dict[str, Position] = {}
-    pending: list[dict] = []
-    watch: dict[str, float] = {}       # symbol -> pivot
-    trades: list[dict] = []
-    open_trade: dict[str, dict] = {}
-    equity_curve, screens = {}, {}
+    sim = SimBroker(cfg.initial_equity, cfg.slippage_bps)
+    pf = Portfolio()
+    watch = pd.DataFrame()
+    group_of: dict[str, str] = {}
+    equity_curve, screens, journal = {}, {}, []
 
-    def px(sym, d, col):
-        b = stocks[sym]
-        return float(b.at[d, col]) if d in b.index else np.nan
+    def bar(sym: str, d: pd.Timestamp):
+        b = stocks.get(sym)
+        return b.loc[d] if b is not None and d in b.index else None
 
     for d in dates:
-        # ---------- 1. Orders vom Vortag zum Open
-        for o in pending:
-            sym, op = o["symbol"], px(o["symbol"], d, "open")
-            if np.isnan(op):
-                continue
-            if o["side"] == "buy":
-                if o.get("max_price") and op > o["max_price"]:
-                    continue  # Gap zu weit über Pivot -> nicht chasen (BUY-04)
-                fill = op * (1 + slip)
-                qty = np.floor(min(o["value"], cash) / fill)
-                if qty <= 0:
-                    continue
-                cash -= qty * fill
-                if sym in positions:
-                    p = positions[sym]
-                    p.entry_price = (p.entry_price * p.shares + fill * qty) / (p.shares + qty)
-                    p.shares += qty
-                    p.adds += 1
-                else:
-                    positions[sym] = Position(sym, d, fill, qty, pivot=o.get("pivot"),
-                                              stop=initial_stop(fill))
-                    open_trade[sym] = {"symbol": sym, "entry_date": d, "first_fill": fill, "reason_in": o["reason"]}
-            else:
-                p = positions.pop(sym, None)
-                if p:
-                    fill = op * (1 - slip)
-                    cash += p.shares * fill
-                    trades.append({**open_trade.pop(sym), "exit_date": d, "avg_entry": p.entry_price,
-                                   "exit_price": fill, "shares": p.shares, "reason_out": o["reason"],
-                                   "return_pct": (fill / p.entry_price - 1) * 100})
-        pending = []
-
-        # ---------- 2. Intraday-Stops
-        for sym in list(positions):
-            p, lo, op = positions[sym], px(sym, d, "low"), px(sym, d, "open")
-            if not np.isnan(lo) and p.stop and lo <= p.stop:
-                fill = min(op, p.stop) * (1 - slip)
-                cash += p.shares * fill
-                positions.pop(sym)
-                trades.append({**open_trade.pop(sym), "exit_date": d, "avg_entry": p.entry_price,
-                               "exit_price": fill, "shares": p.shares, "reason_out": "LOSS-01_stop_intraday",
-                               "return_pct": (fill / p.entry_price - 1) * 100})
-
-        # ---------- 3. Nach Schluss
+        sim.open_day(d, lambda s: bar(s, d))                              # Orders vom Vorabend
+        sim.mark({s: float(stocks[s].at[d, "close"]) for s in sim.held if d in stocks[s].index})
+        equity_curve[d] = sim.equity()
         state = market.state_on(d).value
-        confirmed = state == "confirmed_uptrend"
-        equity = cash + sum(p.shares * px(s, d, "close") for s, p in positions.items()
-                            if not np.isnan(px(s, d, "close")))
-        equity_curve[d] = equity
 
         if d.weekday() in cfg.screen_weekdays:
+            groups = group_table(d, ind, sic_map, exchanges) if sic_map else None
             res = screen_universe(d, ind, rs, state, fundamentals_fn, rsl, exchanges,
-                                  allow_missing_must=cfg.allow_missing_must)
+                                  allow_missing_must=cfg.allow_missing_must, groups=groups)
             screens[d] = res
-            watch = {} if res.empty else {
-                r.symbol: r.pivot for r in res.itertuples()
-                if r.tier in cfg.min_tier and r.timing in ("near_pivot", "building") and r.pivot}
+            if groups is not None:
+                group_of = dict(groups.members)
+            watch = res if res.empty else res[res["tier"].isin(cfg.min_tier) & res["timing"].isin(
+                ["near_pivot", "building"]) & res["pivot"].notna()]
 
-        n_max = max_positions(equity)
-        if confirmed:                                       # BUY-01, M-06
-            for sym, pivot in watch.items():
-                if sym in positions or len(positions) + sum(o["side"] == "buy" for o in pending) >= n_max:
-                    continue
-                day = ind[sym].loc[:d]
-                if len(day) and day.index[-1] == d and B.breakout_signal(day, pivot):
-                    pending.append({"symbol": sym, "side": "buy", "value": equity / n_max * PYRAMID_TRANCHES[0],
-                                    "pivot": pivot, "max_price": pivot * 1.05, "reason": "breakout"})
+        syms = set(sim.held) | set(pf.positions) | set(pf.pending_buys) | set(pf.exits) | set(pf.swap_buys)
+        if not watch.empty:
+            syms |= set(watch["symbol"])
+        daily = {s: ind[s].loc[:d] for s in syms if s in ind}
+        rs_today = rs.loc[d] if d in rs.index else None
+        events = manage_day(pf, sim, state, daily, watch, d, rs_today, group_of)
+        if events:
+            journal.append({"date": d, "events": events})
 
-        for sym, p in positions.items():
-            day = ind[sym].loc[:d]
-            if not len(day) or day.index[-1] != d:
-                continue
-            reason, _ = evaluate_exit(p, day, weekly(day[["open", "high", "low", "close", "volume"]]), state)
-            if reason:
-                pending.append({"symbol": sym, "side": "sell", "reason": reason})
-            elif confirmed and pyramid_signal(p, float(day["close"].iloc[-1])):
-                tranche = PYRAMID_TRANCHES[min(p.adds + 1, len(PYRAMID_TRANCHES) - 1)]
-                pending.append({"symbol": sym, "side": "buy", "value": equity / n_max * tranche,
-                                "pivot": p.pivot, "max_price": (p.pivot or p.entry_price) * 1.05,
-                                "reason": f"pyramid_{p.adds + 1}"})
-
-    # offene Positionen zum Schluss bewerten (nicht verkaufen)
-    for sym, p in positions.items():
-        last = stocks[sym].loc[: dates[-1], "close"].iloc[-1]
-        trades.append({**open_trade[sym], "exit_date": None, "avg_entry": p.entry_price, "exit_price": last,
-                       "shares": p.shares, "reason_out": "open", "return_pct": (last / p.entry_price - 1) * 100})
+    trades = sim.trades + sim.open_trades(dates[-1])
     return BacktestResult(pd.Series(equity_curve, name="equity"), pd.DataFrame(trades), screens,
-                          market.states.loc[cfg.start : cfg.end])
+                          market.states.loc[cfg.start : cfg.end], journal)

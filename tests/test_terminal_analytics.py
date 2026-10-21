@@ -198,10 +198,14 @@ def test_r_histogram_and_exit_labels():
 
 # --------------------------------------------------------------------------- Portfolio, Markt, Screener
 def test_max_positions_matches_core_and_buy_plan():
-    assert [A.max_positions(e, PARAMS) for e in (2_000, 10_000, 100_000, 500_000, 2_000_000)] == [2, 3, 5, 6, 7]
+    from canslim.trading.risk import max_positions as core_max
+
+    eqs = (2_000, 10_000, 100_000, 500_000, 2_000_000)
+    assert [A._book_max_positions(e, PARAMS) for e in eqs] == [2, 3, 5, 6, 7]       # Buchtabelle PF-01
+    assert [A.max_positions(e, PARAMS) for e in eqs] == [core_max(e) for e in eqs] == [2, 3, 5, 5, 5]   # Deckel A2
     plan = A.buy_plan(100.0, 102.0, 100_000, PARAMS)
     assert plan["zone"] == (100.0, pytest.approx(105.0)) and plan["stop"] == pytest.approx(102 * 0.92)
-    assert plan["tranche_qty"] == int(100_000 / 5 * 0.5 // 102)
+    assert plan["tranche_qty"] == int(100_000 * 0.20 // 105)                         # A1 wie im Kern
 
 
 def test_open_risk():
@@ -241,3 +245,29 @@ def test_funnel_and_diff():
     prev = run.assign(tier=["B", "B", "-"])
     d = A.run_diff(prev, run)
     assert d["up"] == [("A1", "B", "A")] and d["out"] == ["B1"]
+
+
+def test_leaders_and_exposure_by_group():
+    run = pd.DataFrame({"symbol": ["NVDA", "AMD", "MSFT", "JPM", "XOM"], "tier": ["A", "B", "A", "C", "B"],
+                        "group_name": ["Semis", "Semis", "Software", "Banks", None]})
+    assert A.leaders_by_group(run) == [("Semis", 2), ("Software", 1)]
+    assert A.leaders_by_group(run.drop(columns="group_name")) == []
+    groups = A.symbol_groups(run, {"XOM": {"sic": "1311", "name": "Crude Petroleum"}, "NVDA": {"sic": "3674", "name": "x"},
+                                   "ZZ": {"sic": None}})
+    assert groups["NVDA"] == "Semis" and groups["XOM"] == "Crude Petroleum" and "ZZ" not in groups
+    pos = [{"symbol": "NVDA", "qty": 10, "price": 100.0}, {"symbol": "AMD", "qty": 5, "price": 100.0},
+           {"symbol": "QQQQ", "qty": 1, "price": 100.0}]
+    expo = A.exposure_by_group(pos, 10_000.0, groups)
+    assert expo[0] == ("Semis", 15.0, 2) and expo[1] == ("ohne Gruppe", 1.0, 1)
+    assert A.exposure_by_group([], 10_000.0, groups) == []
+
+
+def test_llm_review_and_cost_helpers():
+    assert A.review_n_factor({"n_new_factor": {"present": True}}) is True
+    assert A.review_n_factor({"n_new_factor": {"present": None}}) is None
+    assert A.review_n_factor({"error": "refusal"}) is None and A.review_n_factor({}) is None
+    usage = [{"date": "2026-10-05", "cost_usd": 0.12, "requests": 6}, {"date": "2026-10-19", "cost_usd": 0.08, "requests": 4},
+             {"date": "2026-09-30", "cost_usd": 5.0, "requests": 9}, {"date": "2026-10-20", "cost_usd": None, "requests": 2}]
+    cost, n = A.llm_cost_month(usage, pd.Timestamp("2026-10-21"))
+    assert cost == pytest.approx(0.20) and n == 12
+    assert A.llm_cost_month([], pd.Timestamp("2026-10-21")) == (None, 0)
