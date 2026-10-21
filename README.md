@@ -77,6 +77,32 @@ steht im Screen (`llm_review`) und im Terminal (F4, Spalte AI in F3); es ändert
 (50 % günstiger, Ergebnis kann einige Zeit dauern – der Screen ist vorher schon gespeichert). Token und Kosten je Lauf
 stehen in `data/llm_usage.jsonl` (Terminal F1/F6). Größenordnung mit Haiku 5.5 und Batch: ~25 Kandidaten × ~16.000 Tokens Input plus Antwort ≈ 2–5 Cent je Lauf.
 
+## Fondsregeln (Positionen und Cash)
+
+Rulebook §12.1 „Portfolio“, Werte in `implementation.portfolio` (`config/params.yaml`):
+
+| Regel | Inhalt |
+|---|---|
+| A1/A2 | Erstkauf **20 %** des Kapitals, höchstens **5** Positionen; < 10 % freies Geld → kein Kauf |
+| A3/B3 | Nachkäufe **+10 %** und **+5 %** bei +2–3 % (max. 5 % über Pivot), nicht in Positionen ≥ 30 % |
+| A4 | Rangfolge bei mehreren Breakouts: Tier A vor B, RS, Gruppenrang, Breakout-Volumen |
+| A6 | höchstens **2** Positionen je Industriegruppe |
+| B1/B2 | Gewinner dürfen bis **60 %** wachsen; darüber Teilverkauf auf **50 %** |
+| C3 | Kill-Switch bei **−25 %** vom Höchststand: keine Käufe, bis `canslim resume` |
+| D2 | Marktkorrektur: mindestens **25 % Cash**, Verlierer zuerst, Positionen mit Breakeven-Stop bleiben |
+| E1 | Tausch: fehlt einem Tier-A-Breakout Platz oder Geld, fliegt die schwächste Position ohne Bewegung (≥ 13 Wochen, −3 … +5 %) |
+| E2 | Rückkauf binnen 4 Wochen nach einem Stop, wenn die Aktie die 50-Tage-Linie mit Volumen zurückerobert |
+| F1/F2 | feste Reihenfolge, Käufe nur aus vorhandenem Cash, jede Entscheidung mit Regel-ID im Journal (`data/journal.jsonl`, Terminal F1/F5) |
+
+**Orders bei Alpaca:** alles wird nach Börsenschluss eingestellt und zur nächsten Eröffnung ausgeführt – Verkäufe als
+Market-Order, Käufe als Limit-Order (DAY), Stops als GTC-Stop. Vor jedem Verkauf storniert das System den Stop und wartet
+die Bestätigung ab (sonst lehnt Alpaca den Verkauf ab, weil der Stop die Stücke reserviert). Beim Trimmen wird der Stop
+danach nur für die verbleibenden Stücke neu gesetzt. Ein Order-Fehler stoppt den Lauf nicht, er steht als `order_error`
+im Journal. Der Backtest führt dieselbe Routine mit einem simulierten Broker aus (`backtest/simbroker.py`).
+
+**Ein- und Auszahlungen** verändern das Kapital ohne Handel. Nach einer Auszahlung könnte der Kill-Switch (C3) fälschlich
+auslösen – danach einmal `canslim resume` ausführen, dann zählt der Höchststand ab dem nächsten Lauf neu.
+
 ## Täglicher Check und Trading-Modus
 
 `canslim daily` läuft nach US-Börsenschluss und verwaltet die Positionen (`trading/manager.py`): Abgleich mit dem Broker,

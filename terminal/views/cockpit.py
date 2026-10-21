@@ -19,7 +19,12 @@ EVENT_LABELS = {"buy_order": ("KAUFORDER", "up"), "buy_filled": ("KAUF", "up"), 
                 "sell": ("VERKAUF", "dn"), "position_closed": ("GESCHLOSSEN", "dn"), "stop_set": ("STOP ↑", "blu"),
                 "warning": ("WARNUNG", "amb"), "buy_expired": ("VERFALLEN", "mut"), "position_adopted": ("ÜBERNOMMEN", "mut"),
                 "distribution_day": ("DIST. DAY", "amb"), "follow_through_day": ("FTD", "up"),
-                "market_in_correction": ("KORREKTUR", "dn"), "screen": ("SCREEN", "mut")}
+                "market_in_correction": ("KORREKTUR", "dn"), "screen": ("SCREEN", "mut"),
+                "trim": ("TRIMMEN", "amb"), "trim_filled": ("GETRIMMT", "amb"), "kill_switch": ("KILL-SWITCH", "dn"),
+                "buys_blocked": ("KÄUFE GESPERRT", "dn"), "cash_quota_open": ("CASH-QUOTE", "amb"),
+                "skipped_group_limit": ("GRUPPE VOLL", "mut"), "skipped_no_slot": ("KEIN PLATZ", "mut"),
+                "skipped_no_cash": ("KEIN CASH", "mut"), "swap_buy_dropped": ("TAUSCH VERWORFEN", "mut"),
+                "order_error": ("ORDER-FEHLER", "dn")}
 
 
 def render() -> None:
@@ -121,6 +126,10 @@ def _equity_chart(root: str, acct: dict | None, tl) -> None:
 # --------------------------------------------------------------------------- Ereignisse
 def _alerts(root: str, acct: dict | None, tl) -> None:
     events: list[tuple[pd.Timestamp, str, str]] = []
+    if D.portfolio(root).get("halted"):
+        ui.html_panel("Kill-Switch aktiv (C3)", "keine Käufe", ui.empty(
+            "Das Konto liegt mehr als den eingestellten Prozentsatz unter seinem Höchststand. Verkaufsregeln laufen "
+            "weiter, Käufe sind gesperrt. Freigeben auf dem Server: `canslim resume`."))
     for day in D.journal(root)[-15:]:
         for e in day.get("events", []):
             if e.get("type") in ("no_data",):
@@ -174,6 +183,16 @@ def _event_text(e: dict) -> str:
         return f"{s} {e.get('qty')} Stk @ {ui.num(e.get('price'))}"
     if t == "warning":
         return f"{s} {e.get('signal')}"
+    if t == "trim":
+        return f"{s} {e.get('qty')} Stk · {ui.pct(e.get('weight_pct'), 1, False)} -> {e.get('target_pct')} % (B2)"
+    if t == "kill_switch":
+        return f"Konto {ui.usd(e.get('equity'))} · Höchststand {ui.usd(e.get('peak'))} · `canslim resume` zum Freigeben"
+    if t == "cash_quota_open":
+        return f"Cash {ui.pct(e.get('cash_pct'), 1, False)} – Rest mit Breakeven-Schutz (D2)"
+    if t == "order_error":
+        return f"{s} {e.get('error', '')}"
+    if t.startswith("skipped"):
+        return f"{s} {e.get('group') or ''}".strip()
     return s
 
 

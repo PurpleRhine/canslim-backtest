@@ -198,10 +198,14 @@ def test_r_histogram_and_exit_labels():
 
 # --------------------------------------------------------------------------- Portfolio, Markt, Screener
 def test_max_positions_matches_core_and_buy_plan():
-    assert [A.max_positions(e, PARAMS) for e in (2_000, 10_000, 100_000, 500_000, 2_000_000)] == [2, 3, 5, 6, 7]
+    from canslim.trading.risk import max_positions as core_max
+
+    eqs = (2_000, 10_000, 100_000, 500_000, 2_000_000)
+    assert [A._book_max_positions(e, PARAMS) for e in eqs] == [2, 3, 5, 6, 7]       # Buchtabelle PF-01
+    assert [A.max_positions(e, PARAMS) for e in eqs] == [core_max(e) for e in eqs] == [2, 3, 5, 5, 5]   # Deckel A2
     plan = A.buy_plan(100.0, 102.0, 100_000, PARAMS)
     assert plan["zone"] == (100.0, pytest.approx(105.0)) and plan["stop"] == pytest.approx(102 * 0.92)
-    assert plan["tranche_qty"] == int(100_000 / 5 * 0.5 // 102)
+    assert plan["tranche_qty"] == int(100_000 * 0.20 // 105)                         # A1 wie im Kern
 
 
 def test_open_risk():

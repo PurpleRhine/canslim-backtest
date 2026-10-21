@@ -128,7 +128,7 @@ def full_screen(as_of: date | None = None, demo: bool = False, symbols: list[str
     res = screen_universe(last_day, ind, rs, state, fundamentals, rsl,
                           exchanges, allow_missing_must=True if demo else None, groups=groups)
 
-    store.save_run(last_day.date(), res, market.summary(last_day), groups.table)
+    store.save_run(last_day.date(), res, market.summary(last_day), groups.table, groups.members)
     if not rs.loc[:last_day].empty:
         store.save_rs(last_day.date(), rs.loc[:last_day].iloc[-1])
 
@@ -216,7 +216,8 @@ def daily_check(as_of: date | None = None, demo: bool = False) -> dict:
     provider = make_price_provider(demo)
 
     held = broker.positions()
-    syms = set(pf.positions) | set(held) | set(pf.pending_buys)
+    # auch ausgestiegene Aktien (Rückkauf E2) und vorgemerkte Tausch-Käufe (E1) brauchen Kurse
+    syms = set(pf.positions) | set(held) | set(pf.pending_buys) | set(pf.exits) | set(pf.swap_buys)
     if watch is not None and not watch.empty:
         syms |= set(watch.query("tier in ['A','B'] and timing in ['near_pivot','building']")["symbol"])
     bars = _load_prices(provider, as_of, sorted(syms) or ["SPY"])
@@ -234,10 +235,13 @@ def daily_check(as_of: date | None = None, demo: bool = False) -> dict:
     # RS braucht den Querschnitt aller Aktien -> Wert aus dem letzten Screen (Mo/Do), höchstens eine Woche alt
     rs_last = None if demo else store.load_latest_rs(as_of)
     rs_today = rs_last[1] if rs_last and (as_of - rs_last[0]).days <= 7 else None
-    out["events"] = manage_day(pf, broker, summary["state"], ind, watch, last_day, rs_today)
+    groups = {} if demo else store.load_latest_group_members(as_of)
+    out["events"] = manage_day(pf, broker, summary["state"], ind, watch, last_day, rs_today, groups)
     out["positions"] = {s: {"shares": p.shares, "entry": round(p.entry_price, 2), "stop": round(p.stop or 0, 2),
                             "since": p.entry_date.date().isoformat()} for s, p in pf.positions.items()}
     out["pending_buys"] = pf.pending_buys
+    out["pending_sells"] = pf.pending_sells
+    out["halted"] = pf.halted
     if not demo:
         store.save_portfolio(pf)
         store.append_journal(last_day.date(), summary, out["events"])

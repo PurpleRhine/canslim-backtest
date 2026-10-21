@@ -17,7 +17,7 @@ Implementiert in v0.1:
     BRK-05    8+ Wochen unter 10-Wochen-Linie
     Warnungen: SELL-01 größter Tagesanstieg, SELL-02 größtes Volumen seit Kauf, SELL-10 >= 70 % über der
               200-Tage-Linie, WEAK-05 >= 12 % unter dem Hoch seit Kauf
-    BUY-07    Pyramiding-Trigger (+2-3 %), jeder Nachkauf kleiner
+    BUY-07    Pyramiding-Trigger (+2-3 %), jeder Nachkauf kleiner (Größen: implementation.portfolio)
 Offen: Kanallinie (SELL-09), Gruppen-Wash-over (G-07), Split-Run-up (SELL-07), Late-stage-Bases (WEAK-03).
 """
 
@@ -43,6 +43,7 @@ class Position:
     adds: int = 0
     notes: list[str] = field(default_factory=list)
     stop_sent: float | None = None  # Stop-Kurs, der zuletzt als Order an den Broker ging
+    entry_reason: str = "breakout"  # breakout | swap | reentry | adopted
 
 
 def initial_stop(entry_price: float, bear: bool = False) -> float:
@@ -52,33 +53,36 @@ def initial_stop(entry_price: float, bear: bool = False) -> float:
 
 
 def max_positions(equity: float) -> int:
-    """PF-01: Anzahl Positionen abhängig vom Kapital."""
+    """PF-01: Anzahl Positionen abhängig vom Kapital (Buch), gedeckelt auf implementation.portfolio.max_positions
+    (A2: bei 20 % je Erstkauf passen höchstens 5 Positionen ins Konto)."""
     if equity <= 3_000:
-        return 2
-    if equity <= 20_000:
-        return 3
-    if equity <= 200_000:
-        return 5
-    if equity <= 1_000_000:
-        return 6
-    return 7
+        n = 2
+    elif equity <= 20_000:
+        n = 3
+    elif equity <= 200_000:
+        n = 5
+    elif equity <= 1_000_000:
+        n = 6
+    else:
+        n = 7
+    return min(n, int(P("implementation", "portfolio", "max_positions", default=5)))
 
 
-def position_size(equity: float, price: float, n_max: int | None = None, first_tranche: float = 0.5) -> float:
-    """Volle Zielgröße = equity / n_max. Erstkauf = first_tranche davon, Rest über Pyramiding.
-    (Buch nennt keine %-Größe; Aufteilung 50/30/20 ist Implementierungsentscheidung.)"""
-    n_max = n_max or max_positions(equity)
-    return (equity / n_max) * first_tranche / price
-
-
-PYRAMID_TRANCHES = [0.5, 0.3, 0.2]
+def buy_pct(adds_done: int | None) -> float:
+    """Anteil am Kapital für einen Kauf: None = Erstkauf (A1), 0/1 = erster/zweiter Nachkauf (A3)."""
+    pf = P("implementation", "portfolio", default={})
+    if adds_done is None:
+        return float(pf.get("first_buy_pct", 20))
+    adds = pf.get("add_pcts", [10, 5])
+    return float(adds[adds_done]) if adds_done < len(adds) else 0.0
 
 
 def pyramid_signal(pos: Position, close: float) -> bool:
-    """BUY-07: Nachkauf, wenn +2..3 % über Einstand und nicht > 5 % über Pivot."""
+    """BUY-07: Nachkauf, wenn +2..3 % über Einstand und nicht > 5 % über Pivot; höchstens so viele
+    Nachkäufe wie implementation.portfolio.add_pcts Einträge hat."""
     ep = P("canslim_params", "entry", default={})
     lo, _ = ep.get("pyramid_first_add_trigger_pct", [2.0, 3.0])
-    if pos.adds >= len(PYRAMID_TRANCHES) - 1:
+    if pos.adds >= len(P("implementation", "portfolio", "add_pcts", default=[10, 5])):
         return False
     ref = pos.pivot or pos.entry_price
     return close >= pos.entry_price * (1 + lo / 100) and close <= ref * (1 + ep.get("max_chase_above_pivot_pct", 5) / 100)

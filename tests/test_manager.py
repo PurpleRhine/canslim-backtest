@@ -32,7 +32,7 @@ class FakeBroker:
         self.orders.append(("sell", symbol, qty, reason))
         return "id"
 
-    def set_stop(self, symbol, qty, stop_price):
+    def set_stop(self, symbol, qty, stop_price, cancel_existing=True):
         self.stops[symbol] = (qty, stop_price)
         return "id"
 
@@ -77,7 +77,7 @@ def test_breakout_only_bought_in_confirmed_uptrend():
     ev = manage_day(pf, b, "confirmed_uptrend", ind, WATCH, today)
     kind, sym, qty, limit = b.orders[0]
     assert (kind, sym) == ("buy", "AAA") and limit == pytest.approx(105.0)       # BUY-04: max. 5 % über Pivot
-    assert qty == int(100_000 / 5 * 0.5 // 102)                                  # PF-01: 5 Plätze, 1. Tranche 50 %
+    assert qty == int(100_000 * 0.20 // 105)                                     # A1: Erstkauf 20 %, bemessen am Limit
     assert "AAA" in pf.pending_buys and any(e["type"] == "buy_order" for e in ev)
 
 

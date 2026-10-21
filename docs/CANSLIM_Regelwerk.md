@@ -206,6 +206,7 @@ canslim_params:
     above_200d_ma_pct: [70, 100]           # SELL-10: Kurs 70–100 %+ über der 200-Tage-Linie [S.264]
     decline_from_peak_check_pct: 8         # WEAK-05: ab −8 % vom Peak prüfen [S.268–269]
     decline_from_peak_sell_pct: [12, 15]   # Verkauf erwägen > 12 bzw. 15 %
+    dull_after_weeks: 13                   # PROFIT-09: nach 13 Wochen ohne Bewegung Verkauf erwägen [S.270]
 
   portfolio:
     max_positions_by_capital_usd:
@@ -698,7 +699,16 @@ canslim_params:
 | Ungültiges Handle | §5.2: obere Hälfte, 8–12 %, ~20 % zu weit | Handle in der unteren Hälfte oder > 15 % tief → kein Handle, Pivot = Base-Hoch (`handle_invalid_depth_pct`); „über 10-Wochen-Linie“ bleibt SHOULD | nach steiler rechter Seite liegt die 10-Wochen-Linie oft genau am Handle-Tief |
 | Breakout erkennen | BUY-02: Kauf beim Kreuzen des Pivots (intraday) | Schluss heute über Pivot, gestern ≤ Pivot, Volumen ≥ +40 %; Kauf zur nächsten Eröffnung als Limit-Order Pivot + 5 % | mit Tagesdaten nur der Schluss erkennbar; Limit sichert BUY-04 |
 | Wochensignale (BRK-05/06) | „Wochenschluss“ | nur abgeschlossene Wochen | laufende Woche wäre ein Teil-Schluss mit Teil-Volumen |
-| Positionsgröße | PF-01: Anzahl Positionen, keine %-Größe | volle Position = Kapital / max. Positionen; Tranchen 50/30/20 % (Pyramiding) | Buch nennt nur Anzahl und „jeder Nachkauf kleiner“ |
+| Positionsgröße (A1, A3) | PF-01: Anzahl Positionen, keine %-Größe; BUY-07 „jeder Nachkauf kleiner“ | Erstkauf **20 %** des Kapitals (am Limit bemessen), Nachkäufe +10 % und +5 %; unter 10 % freiem Geld kein Kauf | Vorgabe des Eigentümers: große Erstpositionen; Nachkäufe nur, wenn die Aktie sich bestätigt |
+| Anzahl Positionen (A2) | 4–6 (≤ $20k: 3) | Buchtabelle, gedeckelt auf **5** | 5 × 20 % = voll investiert |
+| Rangfolge (A4) | – | Tausch-Kauf (E1), Rückkauf (E2), dann Breakouts: Tier A vor B, höheres RS, bessere Gruppe, höheres Breakout-Volumen | mehr Breakouts als Plätze |
+| Gruppengrenze (A6) | G-10: Konzentrationsrisiko | höchstens **2** Positionen je Industriegruppe | ein Sektoreinbruch trifft nicht alle Positionen |
+| Große Gewinner (B1–B3) | Gewinner laufen lassen, Verlierer schneiden | bis **60 %** keine Eingriffe; darüber Teilverkauf auf **50 %** (Stop für den Rest neu); kein Nachkauf ab 30 % | Vorgabe des Eigentümers; die Verkaufsregeln schützen den Rest |
+| Kill-Switch (C3) | – | Konto **−25 %** vom Höchststand: keine Käufe mehr, Verkaufsregeln laufen weiter; Freigabe nur mit `canslim resume` | Schutz eines unbeaufsichtigten Systems |
+| Cash-Quote (D2) | ≥ 25 % Cash bei Top-Signalen (S.208) | im Zustand `correction` täglich auf ≥ 25 % Cash verkaufen: Verlierer zuerst, Positionen mit Breakeven-Stop bleiben | Buchwert; „Top-Signal“ = Marktzustand Korrektur |
+| Tausch (E1) | PROFIT-09: 13 Wochen ohne Bewegung → Verkauf erwägen | nur wenn ein Tier-A-Breakout keinen Platz bzw. kein Geld hat: schwächste Position mit ≥ 13 Wochen und −3 … +5 % verkaufen, Kandidat am Folgetag kaufen, wenn noch in der Kaufzone | Geld aus dem Verkauf ist erst am Folgetag da |
+| Rückkauf (E2) | HOLD-03: nach falschem Ausstoppen über der 10-Wochen-Linie mit Volumen zurückkaufen | binnen 4 Wochen nach einem Stop: Schluss kreuzt die 50-Tage-Linie (≈ 10 Wochen) bei Volumen über Ø, Limit +3 %, 20 % | Tagesdaten: 50-Tage- statt 10-Wochen-Linie |
+| Tagesablauf (F1) | – | Abgleich → Kill-Switch → Verkaufsregeln/Trimmen/Stops → Cash-Quote → Nachkäufe → Käufe; Käufe nur aus vorhandenem Cash (Erlöse erst am Folgetag) | kein Kredit, keine Doppelorders; Backtest nutzt dieselbe Routine (SimBroker) |
 | Alpaca-Tageskerze | Regeln beziehen sich auf die reguläre Sitzung | geprüft mit `canslim check-bars`: **Preise = reguläre Sitzung, Volumen = ganzer Tag inkl. Vor-/Nachbörse** (Nachbörse bis 20:00 New York) | Läufe deshalb nach 20:00 New York, damit der Tag vollständig und mit der Historie vergleichbar ist; Nachbörsenvolumen nach Quartalszahlen fällt auf den Tag der Veröffentlichung |
 | Industriegruppen (G-02, §9) | 197 IBD-Gruppen, Rang nach 6-Monats-Kursperformance | **SIC-Code** der Firma (SEC-Stammdaten); Gruppen mit < 3 Mitgliedern im Universum werden auf 3 bzw. 2 Stellen zusammengefasst; Gruppenrang = Median der 6-Monats-Performance der Mitglieder (`implementation.groups`); „Top 20“ / „Bottom 20“ von 197 anteilig auf die eigene Gruppenzahl übertragen | IBD-Gruppen sind proprietär, SIC ist frei verfügbar; nur liquide Aktien zählen als Mitglieder (G-11). Der SIC-Code ist der **heutige** Stand, nicht point-in-time (kleiner Lookahead im Backtest) |
 | Gruppenbestätigung (G-05) | ≥ 1 andere „wichtige“ Aktie der Gruppe | anderes Gruppenmitglied mit **RS ≥ 80** (`confirm_min_rs`); MUST – ohne Gruppe (kein SIC-Code) höchstens Tier C | „wichtig“ ist im Buch nicht definiert; RS ≥ 80 = Leader-Schwelle L-01 |

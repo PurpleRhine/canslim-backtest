@@ -73,11 +73,15 @@ def runs_dir() -> Path:
     return p
 
 
-def save_run(as_of: date, results: pd.DataFrame, market: dict, groups: pd.DataFrame | None = None) -> Path:
-    """Speichert einen Screening-Lauf (Tabelle + Marktzustand, optional Gruppenrangliste) für das Dashboard."""
+def save_run(as_of: date, results: pd.DataFrame, market: dict, groups: pd.DataFrame | None = None,
+             group_members: dict[str, str] | None = None) -> Path:
+    """Speichert einen Screening-Lauf (Tabelle + Marktzustand, optional Gruppenrangliste und die
+    Gruppenzuordnung aller Aktien im Universum – für die Gruppengrenze A6 im täglichen Check)."""
     stem = runs_dir() / f"screen_{as_of.isoformat()}"
     if groups is not None and not groups.empty:
         groups.to_parquet(runs_dir() / f"groups_{as_of.isoformat()}.parquet")
+    if group_members:
+        (runs_dir() / f"group_members_{as_of.isoformat()}.json").write_text(json.dumps(group_members, sort_keys=True))
     out = results.copy()
     for c in JSON_COLUMNS:
         if c in out:
@@ -98,6 +102,12 @@ def load_latest_rs(as_of: date | None = None) -> tuple[date, dict[str, float]] |
     if not files:
         return None
     return date.fromisoformat(files[-1].stem[3:]), pd.read_parquet(files[-1])["rs_rating"].to_dict()
+
+
+def load_latest_group_members(as_of: date | None = None) -> dict[str, str]:
+    files = sorted(f for f in runs_dir().glob("group_members_*.json")
+                   if as_of is None or date.fromisoformat(f.stem[14:]) <= as_of)
+    return json.loads(files[-1].read_text()) if files else {}
 
 
 def latest_run() -> tuple[pd.DataFrame, dict] | None:
@@ -145,13 +155,16 @@ def load_portfolio():
         for k in ("entry_date", "eight_week_hold_until"):
             p[k] = pd.Timestamp(p[k]) if p.get(k) else None
         positions[sym] = Position(**p)
-    return Portfolio(positions, raw.get("pending_buys", {}))
+    return Portfolio(positions, raw.get("pending_buys", {}), raw.get("pending_sells", {}), raw.get("exits", {}),
+                     raw.get("swap_buys", {}), raw.get("equity_peak"), bool(raw.get("halted", False)))
 
 
 def save_portfolio(pf) -> None:
     from dataclasses import asdict
 
-    out = {"positions": {s: asdict(p) for s, p in pf.positions.items()}, "pending_buys": pf.pending_buys}
+    out = {"positions": {s: asdict(p) for s, p in pf.positions.items()}, "pending_buys": pf.pending_buys,
+           "pending_sells": pf.pending_sells, "exits": pf.exits, "swap_buys": pf.swap_buys,
+           "equity_peak": pf.equity_peak, "halted": pf.halted}
     tmp = _portfolio_file().with_suffix(".tmp")
     tmp.write_text(json.dumps(out, default=str, indent=1))
     tmp.replace(_portfolio_file())            # atomar: kein halb geschriebener Zustand

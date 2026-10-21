@@ -181,6 +181,7 @@ canslim_params:
     above_200d_ma_pct: [70, 100]           # SELL-10: Kurs 70–100 %+ über der 200-Tage-Linie [S.264]
     decline_from_peak_check_pct: 8         # WEAK-05: ab −8 % vom Peak prüfen [S.268–269]
     decline_from_peak_sell_pct: [12, 15]   # Verkauf erwägen > 12 bzw. 15 %
+    dull_after_weeks: 13                   # PROFIT-09: nach 13 Wochen ohne Bewegung Verkauf erwägen [S.270]
 
   portfolio:
     max_positions_by_capital_usd:
@@ -242,6 +243,20 @@ implementation:
     railroad_min_volume_mult: 1.5          # beide Wochenvolumen >= 1,5x Ø 10 Wochen davor ("sehr hoch")
     railroad_max_close_gain_pct: 1.0       # 2. Woche schließt höchstens 1 % über der 1. ("nur leicht im Plus")
     brk04_prior_rise_days: 126             # BRK-04: 200-Tage-Linie stieg die 6 Monate davor ("nach langem Anstieg")
+  portfolio:                               # Fondsregeln (Regelwerk §12.1 „Portfolio“); Prozent = Anteil am Gesamtkapital (Equity)
+    first_buy_pct: 20                      # A1: Erstkauf 20 % beim Breakout
+    min_buy_pct: 10                        # A1: weniger freies Geld als 10 % -> kein Kauf (keine Mini-Positionen)
+    add_pcts: [10, 5]                      # A3: Nachkäufe +10 % und +5 % (BUY-07: jeder kleiner als der vorige)
+    max_positions: 5                       # A2: höchstens 5 Positionen (Buch PF-01: 4–6; kleine Konten weniger)
+    max_per_group: 2                       # A6: höchstens 2 Positionen je Industriegruppe
+    no_add_above_pct: 30                   # B3: kein Nachkauf in eine Position >= 30 %
+    max_weight_pct: 60                     # B1/B2: über 60 % des Kapitals ...
+    trim_to_pct: 50                        # ... auf 50 % zurück verkaufen
+    kill_switch_drawdown_pct: 25           # C3: Konto −25 % vom Höchststand -> keine Käufe, bis `canslim resume`
+    swap_flat_range_pct: [-3, 5]           # E1: "ohne Bewegung" = Ergebnis zwischen −3 % und +5 % nach 13 Wochen
+    reentry_weeks: 4                       # E2: Rückkauf nach Stop nur innerhalb von 4 Wochen ...
+    reentry_min_volume_pct: 0              # ... beim Schluss über der 50-Tage-Linie (≈ 10-Wochen-Linie) mit Volumen über Ø
+    reentry_limit_above_close_pct: 3       # Limit für den Rückkauf: höchstens 3 % über dem Signal-Schluss
   llm:
     enabled: false                         # erst einschalten, wenn API-Key gesetzt
     cheap_model: "claude-haiku-5-5"
