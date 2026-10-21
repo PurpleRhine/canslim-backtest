@@ -28,6 +28,7 @@ import pandas as pd
 from canslim.config import P
 from canslim.market.direction import compute_market_timeline
 from canslim.screen import bases as B
+from canslim.screen.groups import group_table
 from canslim.screen.screener import FundamentalsFn, screen_universe
 from canslim.screen.technicals import add_indicators, rs_line, rs_ratings, weekly
 from canslim.trading.risk import (PYRAMID_TRANCHES, Position, evaluate_exit, initial_stop,
@@ -81,7 +82,9 @@ class BacktestResult:
 
 def run_backtest(bars: dict[str, pd.DataFrame], cfg: BacktestConfig,
                  fundamentals_fn: FundamentalsFn | None = None,
-                 exchanges: dict[str, str] | None = None) -> BacktestResult:
+                 exchanges: dict[str, str] | None = None,
+                 sic_map: dict[str, dict] | None = None) -> BacktestResult:
+    """sic_map: Symbol -> {sic, name} für die Industriegruppen (G-02/G-05); None -> G-Regeln nicht geprüft."""
     idx_syms = [s for s in cfg.index_symbols if s in bars]
     if not idx_syms:
         raise ValueError("Mindestens ein Index-Proxy (z. B. SPY) wird benötigt.")
@@ -162,8 +165,9 @@ def run_backtest(bars: dict[str, pd.DataFrame], cfg: BacktestConfig,
         equity_curve[d] = equity
 
         if d.weekday() in cfg.screen_weekdays:
+            groups = group_table(d, ind, sic_map, exchanges) if sic_map else None
             res = screen_universe(d, ind, rs, state, fundamentals_fn, rsl, exchanges,
-                                  allow_missing_must=cfg.allow_missing_must)
+                                  allow_missing_must=cfg.allow_missing_must, groups=groups)
             screens[d] = res
             watch = {} if res.empty else {
                 r.symbol: r.pivot for r in res.itertuples()

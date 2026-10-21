@@ -12,6 +12,7 @@ import pandas as pd
 from canslim.config import P
 from canslim.screen import bases as B
 from canslim.screen.fundamentals import FundamentalResult, evaluate_fundamentals
+from canslim.screen.groups import GroupTable, group_checks
 from canslim.screen.ranking import is_buy_candidate, rank
 from canslim.screen.technicals import weekly
 from canslim.screen.universe import universe_filter
@@ -26,10 +27,12 @@ def screen_universe(as_of: pd.Timestamp, indicators: dict[str, pd.DataFrame], rs
                     market_state: str, fundamentals_fn: FundamentalsFn | None = None,
                     rs_lines: dict[str, pd.DataFrame] | None = None,
                     exchanges: dict[str, str] | None = None,
-                    allow_missing_must: bool | None = None) -> pd.DataFrame:
+                    allow_missing_must: bool | None = None,
+                    groups: GroupTable | None = None) -> pd.DataFrame:
     """indicators: je Symbol Indikator-DataFrame (technicals.add_indicators), ungeschnitten.
     rs: RS-Ratings (Datum x Symbol). Es wird strikt nur auf Daten <= as_of zugegriffen.
     exchanges: Symbol -> Börse (für den NYSE-Mindestpreis); fehlt sie, gilt der Nasdaq-Wert.
+    groups: Industriegruppen zum Stichtag (groups.group_table); None -> G-Regeln nicht geprüft.
     allow_missing_must: None -> config implementation.ranking.allow_missing_must."""
     L = P("canslim_params", "L_leader", default={})
     if allow_missing_must is None:
@@ -59,6 +62,10 @@ def screen_universe(as_of: pd.Timestamp, indicators: dict[str, pd.DataFrame], rs
             rl = rs_lines[sym].loc[:as_of]
             checks["L-05_rs_line_high"] = bool(rl["rs_line_new_high"].iloc[-1]) if len(rl) else None
         checks["N-02_near_high"] = bool(last["pct_off_high"] >= -15) if pd.notna(last["pct_off_high"]) else None
+
+        # --- G (Industriegruppe: Rang und Bestätigung durch andere starke Gruppenmitglieder)
+        g_checks, g_info = group_checks(sym, groups, rs_today)
+        checks.update(g_checks)
 
         # --- C / A
         fres = fundamentals_fn(sym, as_of) if fundamentals_fn else None
@@ -90,6 +97,9 @@ def screen_universe(as_of: pd.Timestamp, indicators: dict[str, pd.DataFrame], rs
             "should_passed": rr.should_passed, "should_failed": rr.should_failed,
             "warnings": rr.warnings,
             "buy_candidate": is_buy_candidate(rr.tier, timing, market_state),
+            "group": g_info.get("group"), "group_name": g_info.get("group_name"),
+            "group_rank": g_info.get("group_rank"), "group_count": g_info.get("group_count"),
+            "group_perf_6m": g_info.get("group_perf_6m"), "group_confirmed_by": g_info.get("group_confirmed_by"),
             "fund_metrics": (fres.metrics if fres else {}),
             "checks": checks,
         }

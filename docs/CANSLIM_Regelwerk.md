@@ -96,6 +96,13 @@ canslim_params:
     min_top_performing_funds_buying_last_qtr: 1   # 1–2 [S.425 R14]
     overowned_warning: true                    # zu viele Institutionen = Risiko [S.196]
 
+  G_groups:
+    total_groups_ibd: 197                      # IBD-Subgruppen [S.324]
+    top_groups: 20                             # bevorzugt Top 20 (≈ Top 10 %) [S.324, S.424 R7]
+    avoid_bottom_groups: 20                    # nie etwas aus den Bottom 20 besitzen [S.324, S.361]
+    ranking_period_months: 6                   # Gruppen-RS nach 6-Monats-Kursperformance [S.325, S.327]
+    confirm_min_other_stocks: 1                # G-05: Bestätigung durch >= 1 andere wichtige Aktie [S.336]
+
   M_market:
     indexes: ["S&P500", "Nasdaq Composite", "DJIA", "NYSE Composite"]
     distribution_day:
@@ -685,6 +692,9 @@ canslim_params:
 | Wochensignale (BRK-05/06) | „Wochenschluss“ | nur abgeschlossene Wochen | laufende Woche wäre ein Teil-Schluss mit Teil-Volumen |
 | Positionsgröße | PF-01: Anzahl Positionen, keine %-Größe | volle Position = Kapital / max. Positionen; Tranchen 50/30/20 % (Pyramiding) | Buch nennt nur Anzahl und „jeder Nachkauf kleiner“ |
 | Alpaca-Tageskerze | Regeln beziehen sich auf die reguläre Sitzung | geprüft mit `canslim check-bars`: **Preise = reguläre Sitzung, Volumen = ganzer Tag inkl. Vor-/Nachbörse** (Nachbörse bis 20:00 New York) | Läufe deshalb nach 20:00 New York, damit der Tag vollständig und mit der Historie vergleichbar ist; Nachbörsenvolumen nach Quartalszahlen fällt auf den Tag der Veröffentlichung |
+| Industriegruppen (G-02, §9) | 197 IBD-Gruppen, Rang nach 6-Monats-Kursperformance | **SIC-Code** der Firma (SEC-Stammdaten); Gruppen mit < 3 Mitgliedern im Universum werden auf 3 bzw. 2 Stellen zusammengefasst; Gruppenrang = Median der 6-Monats-Performance der Mitglieder (`implementation.groups`); „Top 20“ / „Bottom 20“ von 197 anteilig auf die eigene Gruppenzahl übertragen | IBD-Gruppen sind proprietär, SIC ist frei verfügbar; nur liquide Aktien zählen als Mitglieder (G-11). Der SIC-Code ist der **heutige** Stand, nicht point-in-time (kleiner Lookahead im Backtest) |
+| Gruppenbestätigung (G-05) | ≥ 1 andere „wichtige“ Aktie der Gruppe | anderes Gruppenmitglied mit **RS ≥ 80** (`confirm_min_rs`); MUST – ohne Gruppe (kein SIC-Code) höchstens Tier C | „wichtig“ ist im Buch nicht definiert; RS ≥ 80 = Leader-Schwelle L-01 |
+| Bottom-Gruppen (G-02) | „nie etwas aus den Bottom 20 besitzen“ | AVOID-Regel `G-02_bottom`: höchstens Tier C (kein Kauf), erscheint unter Warnungen | „nie“ ist härter als SHOULD; Top-Gruppe bleibt SHOULD |
 | Index-Volumen (M-01, M-21) | Volumen der Börse (NYSE bzw. Nasdaq gesamt) | **offen:** Volumen der ETFs SPY/QQQ/DIA | Alpaca liefert keine Indizes; ETF-Volumen hängt an Fondsflüssen, QQQ = Nasdaq-100 statt Composite. Vorschlag: Summe des Volumens aller Aktien einer Börse aus der Kursablage |
 
 **Was das Buch NICHT liefert:** exakte Formeln für EPS-, RS-, Composite-, SMR- und Acc/Dis-Rating (proprietär); konkrete Positionsgrößen in % des Kapitals (nur Anzahl Positionen und Pyramiding-Logik); Slippage- und Kommissionsmodelle; Regeln für Nicht-US-Märkte.

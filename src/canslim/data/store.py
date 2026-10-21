@@ -54,15 +54,30 @@ def load_exchanges() -> dict[str, str]:
     return json.loads(f.read_text()) if f.exists() else {}
 
 
+def save_sic_map(sic_map: dict[str, dict]) -> None:
+    """Symbol -> {sic, name, fetched}; SIC-Codes der SEC für die Industriegruppen (screen/groups.py)."""
+    f = data_dir() / "sic.json"
+    tmp = f.with_suffix(".tmp")
+    tmp.write_text(json.dumps(sic_map, indent=0, sort_keys=True))
+    tmp.replace(f)
+
+
+def load_sic_map() -> dict[str, dict]:
+    f = data_dir() / "sic.json"
+    return json.loads(f.read_text()) if f.exists() else {}
+
+
 def runs_dir() -> Path:
     p = data_dir() / "runs"
     p.mkdir(parents=True, exist_ok=True)
     return p
 
 
-def save_run(as_of: date, results: pd.DataFrame, market: dict) -> Path:
-    """Speichert einen Screening-Lauf (Tabelle + Marktzustand) für das Dashboard."""
+def save_run(as_of: date, results: pd.DataFrame, market: dict, groups: pd.DataFrame | None = None) -> Path:
+    """Speichert einen Screening-Lauf (Tabelle + Marktzustand, optional Gruppenrangliste) für das Dashboard."""
     stem = runs_dir() / f"screen_{as_of.isoformat()}"
+    if groups is not None and not groups.empty:
+        groups.to_parquet(runs_dir() / f"groups_{as_of.isoformat()}.parquet")
     out = results.copy()
     for c in JSON_COLUMNS:
         if c in out:

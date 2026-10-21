@@ -76,14 +76,18 @@ class EdgarClient:
         f = self.cache_dir / cache_name
         if f.exists() and (time.time() - f.stat().st_mtime) < max_age_h * 3600:
             return json.loads(f.read_text())
+        r = self._fetch(url)
+        f.write_text(r.text)
+        return r.json()
+
+    def _fetch(self, url: str) -> requests.Response:
         wait = self.min_interval_s - (time.time() - self._last)
         if wait > 0:
             time.sleep(wait)
         r = requests.get(url, headers={"User-Agent": self.user_agent, "Accept-Encoding": "gzip"}, timeout=30)
         self._last = time.time()
         r.raise_for_status()
-        f.write_text(r.text)
-        return r.json()
+        return r
 
     def ticker_map(self) -> dict[str, int]:
         raw = self._get_json(TICKERS_URL, "company_tickers.json", max_age_h=24 * 7)
@@ -96,8 +100,10 @@ class EdgarClient:
         return self._get_json(SUBMISSIONS_URL.format(cik=cik), f"sub_{cik}.json", max_age_h=24 * 7)
 
     def sic(self, cik: int) -> tuple[str | None, str | None]:
-        s = self.submissions(cik)
-        return s.get("sic"), s.get("sicDescription")
+        """SIC-Code und Branchenname. Die submissions-Datei (Liste aller Einreichungen) wird dafür nicht
+        abgelegt – bei einigen tausend Firmen wären das Gigabytes; die Codes speichert store.save_sic_map."""
+        s = self._fetch(SUBMISSIONS_URL.format(cik=cik)).json()
+        return s.get("sic") or None, s.get("sicDescription") or None
 
 
 # --------------------------------------------------------------------------- Parsing

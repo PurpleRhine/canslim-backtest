@@ -98,7 +98,20 @@ def main(argv: list[str] | None = None) -> None:
 
             fund = make_fundamentals()
         cfg = BacktestConfig(start=start, end=end, allow_missing_must=args.demo)
-        res = run_backtest(bars, cfg, fund, exchanges=None if args.demo else store.load_exchanges())
+        if args.demo:
+            from canslim.pipeline.runs import demo_sic_map
+
+            sic_map = demo_sic_map(list(bars))
+        else:
+            from canslim.pipeline.runs import load_sic_map
+
+            # alle Symbole der Kursablage: auch Aktien, die nur früher im Universum waren, brauchen ihre Gruppe
+            sic_map = load_sic_map(sorted(bars), fund)
+            if not sic_map:
+                logging.warning("Keine SIC-Codes (data/sic.json) – erst 'canslim screen' laufen lassen. "
+                                "Ohne Gruppen fehlt G-05 (MUST): höchstens Tier C, also keine Käufe.")
+        res = run_backtest(bars, cfg, fund, exchanges=None if args.demo else store.load_exchanges(),
+                           sic_map=sic_map)
         out = store.runs_dir() / f"backtest_{start.date()}_{end.date()}"
         res.equity.to_frame().to_parquet(out.with_suffix(".equity.parquet"))
         res.trades.to_parquet(out.with_suffix(".trades.parquet"))

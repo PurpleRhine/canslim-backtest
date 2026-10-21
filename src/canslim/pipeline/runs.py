@@ -17,8 +17,10 @@ from canslim.data import store
 from canslim.data.prices import AlpacaPriceProvider, PriceProvider, SyntheticPriceProvider
 from canslim.data.sync import sync_bars
 from canslim.market.direction import compute_market_timeline
+from canslim.screen.groups import group_table
 from canslim.screen.screener import screen_universe
 from canslim.screen.technicals import add_indicators, rs_line, rs_ratings
+from canslim.screen.universe import universe_filter
 
 log = logging.getLogger(__name__)
 LOOKBACK_DAYS = 600  # genug für 52W-Hoch, 200-Tage-Linie, 65-Wochen-Base
@@ -44,6 +46,46 @@ def make_fundamentals():
     from canslim.pipeline.fundamentals_source import EdgarFundamentals
 
     return EdgarFundamentals(EdgarClient(s.sec_user_agent))
+
+
+DEMO_SIC = [("3674", "Semiconductors & Related Devices"), ("7372", "Services-Prepackaged Software"),
+            ("2834", "Pharmaceutical Preparations"), ("6022", "State Commercial Banks"),
+            ("5961", "Retail-Catalog & Mail-Order Houses")]
+
+
+def demo_sic_map(symbols: list[str]) -> dict[str, dict]:
+    """Feste Branchen für synthetische Symbole, damit Demo-Läufe die Gruppenlogik durchlaufen."""
+    return {s: {"sic": DEMO_SIC[i % len(DEMO_SIC)][0], "name": DEMO_SIC[i % len(DEMO_SIC)][1]}
+            for i, s in enumerate(sorted(symbols))}
+
+
+def load_sic_map(symbols: list[str], fundamentals=None) -> dict[str, dict]:
+    """SIC-Codes für die Industriegruppen: aus data/sic.json, fehlende bzw. alte Einträge von der SEC
+    (eine Anfrage je Firma, ~8/s). Ohne SEC-Zugang nur der gespeicherte Stand."""
+    cached = store.load_sic_map()
+    if fundamentals is not None:
+        max_age = pd.Timedelta(days=P("implementation", "groups", "sic_refresh_days", default=90))
+        today = pd.Timestamp(market_today())
+        todo = [s for s in symbols if s not in cached
+                or today - pd.Timestamp(cached[s].get("fetched", "1970-01-01")) > max_age]
+        if todo:
+            log.info("SIC-Codes: %d Firmen von der SEC laden (~%d s)", len(todo), len(todo) * 0.13)
+        for i, sym in enumerate(todo, 1):
+            cik = fundamentals.cik(sym)
+            if cik is None:
+                continue
+            try:
+                sic, name = fundamentals.client.sic(cik)
+            except Exception as e:  # noqa: BLE001 – eine Firma darf fehlen, die Gruppe bleibt dann offen
+                log.warning("SIC %s: %s", sym, e)
+                continue
+            cached[sym] = {"sic": sic, "name": name, "fetched": today.date().isoformat()}
+            if i % 500 == 0:
+                store.save_sic_map(cached)
+                log.info("SIC-Codes: %d/%d", i, len(todo))
+        if todo:
+            store.save_sic_map(cached)
+    return {s: cached[s] for s in symbols if s in cached and cached[s].get("sic")}
 
 
 def _load_prices(provider: PriceProvider, as_of: date, symbols: list[str] | None = None) -> dict[str, pd.DataFrame]:
@@ -77,15 +119,20 @@ def full_screen(as_of: date | None = None, demo: bool = False, symbols: list[str
     state = market.state_on(last_day).value
 
     exchanges = exchanges or store.load_exchanges()
+    # Industriegruppen: SIC-Codes nur für Aktien, die den Universumsfilter bestehen (nur sie zählen als Mitglieder)
+    in_universe = [s for s, i in ind.items() if len(i) and universe_filter(i, exchanges.get(s))["pass"]]
+    sic_map = demo_sic_map(list(ind)) if demo else load_sic_map(in_universe, fundamentals)
+    groups = group_table(last_day, ind, sic_map, exchanges)
+    log.info("Industriegruppen: %d Gruppen, %d Aktien zugeordnet", len(groups.table), len(groups.members))
     # Demo: keine Fundamentaldaten -> fehlende C/A-Werte dürfen das Tier nicht deckeln
     res = screen_universe(last_day, ind, rs, state, fundamentals, rsl,
-                          exchanges, allow_missing_must=True if demo else None)
+                          exchanges, allow_missing_must=True if demo else None, groups=groups)
 
     # Stufe 6 – Claude nur für Endkandidaten (optional)
     if P("implementation", "llm", "enabled", default=False) and not res.empty:
         log.info("Claude-Review: TODO – Dokumente (10-Q-Auszüge) für Top-Kandidaten laden und review_candidates() aufrufen")
 
-    store.save_run(last_day.date(), res, market.summary(last_day))
+    store.save_run(last_day.date(), res, market.summary(last_day), groups.table)
     return res
 
 

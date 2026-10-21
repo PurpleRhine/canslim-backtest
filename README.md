@@ -14,6 +14,7 @@ Erst rechnet der Code, Claude prüft nur die Endkandidaten. Der Backtest läuft 
 | 1 | `screen/universe.py` | Preis ≥ $15/20, Volumen, Historie | 0 |
 | 2 | `screen/fundamentals.py` + `data/edgar.py` | C und A aus SEC EDGAR, **point-in-time** (nur Werte mit `filed <= Stichtag`) | 0 |
 | 3 | `screen/technicals.py` | RS-Rating (Perzentil), RS-Linie, 52W-Hoch, 50/200-Tage-Linie | 0 |
+| 3b | `screen/groups.py` | Industriegruppen aus SIC-Codes (SEC), Gruppenrang nach 6 Monaten (G-02), Gruppenbestätigung (G-05) | 0 |
 | 4 | `screen/bases.py` | Base-Erkennung, Pivot, Tiefe, Handle, Tightness, Volume Dry-up | 0 |
 | 5 | `screen/ranking.py` | **Tier** (A/B/C nach MUST/SHOULD-Regeln) × **Timing** (near_pivot/building/extended/…) | 0 |
 | 6 | `llm/claude_review.py` | nur Endkandidaten: N-Faktor, Einmaleffekte, Wettbewerber (Batch API) | Tokens |
@@ -59,6 +60,10 @@ streamlit run dashboard/app.py # Dashboard
 - **Marktzustand startet in `correction`**; erst ein Follow-Through Day erlaubt Käufe (M-24). Der Backtest warnt, wenn weniger als `warmup_days` Index-Historie vor dem Start liegt.
 - **LOSS-03:** Ist der Markt unter Druck bzw. in Korrektur, wird der Stop offener Positionen auf 4 % bzw. 3 % unter Einstand angehoben (nie über einen schon höheren Breakeven-Stop hinweg gesenkt).
 - **Nach der 8-Wochen-Regel** gibt es kein festes Gewinnziel mehr (PROFIT-03, HOLD-01); verkauft wird über die technischen Signale.
+- **Industriegruppen (§8):** Gruppe = SIC-Code der SEC (kleine Gruppen zusammengefasst). Ohne Bestätigung durch eine andere
+  Aktie der Gruppe mit RS ≥ 80 (G-05) und in den schwächsten ~10 % der Gruppen (G-02) gibt es höchstens Tier C. Die Codes
+  liegen in `data/sic.json` (erster Screen lädt sie, ~0,13 s je Firma; danach 90 Tage wiederverwendet), die Gruppenrangliste
+  je Lauf in `data/runs/groups_<datum>.parquet`. Der Backtest nutzt `data/sic.json` – ohne sie gibt es dort keine Käufe.
 - **Mindestpreis $15 für alle Börsen** (Abweichung vom Buch: Nasdaq $15 / NYSE $20; einstellbar über `implementation.universe.min_price_usd`, `null` = Buchwerte). Geprüft wird der damals gehandelte Kurs, nicht der split-bereinigte – sonst fielen spätere Split-Aktien wie NVIDIA im Backtest als „Penny Stocks“ heraus.
 
 ## Täglicher Check und Trading-Modus
@@ -110,10 +115,11 @@ entstehen erst im Paper- oder Live-Modus.
 - [ ] **Survivorship Bias:** Alpaca liefert nur aktive Symbole. Für einen ehrlichen Backtest braucht es delistete Aktien (z. B. Norgate/Sharadar).
 - [ ] Volumen-Feed prüfen (SIP vs. IEX) beim ersten echten Lauf.
 - [ ] Weitere Muster: Double Bottom, High Tight Flag, Ascending Base, Stage-Zählung.
-- [ ] I (institutionelle Eigner, 13F) und Industriegruppen-Ranking (SIC-Codes) ergänzen.
+- [ ] I (institutionelle Eigner, 13F) ergänzen.
+- [x] Industriegruppen-Ranking (SIC-Codes), G-02/G-05. Offen: G-03 (Sektoren mit den meisten neuen Hochs).
 - [ ] Weitere Verkaufsregeln: Climax-Run, Railroad Tracks, Kanallinie, RS < 70, Gruppen-Wash-over.
 - [ ] Claude-Review: 10-Q-Auszüge für Kandidaten laden und `review_candidates()` in `pipeline/runs.py` anbinden.
-- [ ] `daily_check`: Positionen vom Broker holen, `evaluate_exit()` anwenden, Stop-Orders setzen.
+- [x] `daily_check`: Positionen vom Broker holen, `evaluate_exit()` anwenden, Stop-Orders setzen.
 - [ ] Performance: Backtest über ~6.000 Aktien beschleunigen (Vorfilter, Caching).
 
 ## Struktur
@@ -124,7 +130,7 @@ docs/CANSLIM_Regelwerk.md   Regelwerk mit IDs und Seitenangaben
 src/canslim/
   data/       prices.py (Alpaca/lokal/synthetisch), edgar.py, store.py
   market/     direction.py
-  screen/     universe.py, fundamentals.py, technicals.py, bases.py, ranking.py, screener.py
+  screen/     universe.py, fundamentals.py, technicals.py, groups.py, bases.py, ranking.py, screener.py
   llm/        claude_review.py
   trading/    risk.py, broker.py
   backtest/   engine.py

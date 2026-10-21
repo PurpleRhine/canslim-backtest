@@ -71,6 +71,13 @@ canslim_params:
     min_top_performing_funds_buying_last_qtr: 1   # 1–2 [S.425 R14]
     overowned_warning: true                    # zu viele Institutionen = Risiko [S.196]
 
+  G_groups:
+    total_groups_ibd: 197                      # IBD-Subgruppen [S.324]
+    top_groups: 20                             # bevorzugt Top 20 (≈ Top 10 %) [S.324, S.424 R7]
+    avoid_bottom_groups: 20                    # nie etwas aus den Bottom 20 besitzen [S.324, S.361]
+    ranking_period_months: 6                   # Gruppen-RS nach 6-Monats-Kursperformance [S.325, S.327]
+    confirm_min_other_stocks: 1                # G-05: Bestätigung durch >= 1 andere wichtige Aktie [S.336]
+
   M_market:
     indexes: ["S&P500", "Nasdaq Composite", "DJIA", "NYSE Composite"]
     distribution_day:
@@ -209,6 +216,11 @@ implementation:
     tight_weekly_close_pct: 1.5
     dry_up_volume_ratio: 0.6
     handle_invalid_depth_pct: 15           # tieferes "Handle" ist ein Rücksetzer in der Base (Buch: 8–12 % normal, ~20 % zu weit)
+  groups:
+    sic_refresh_days: 90                   # SIC-Codes (SEC-Stammdaten) so lange wiederverwenden
+    min_members: 3                         # kleinere SIC-Gruppen werden auf 3 bzw. 2 Stellen zusammengefasst (G-11)
+    perf_days: 126                         # 6 Monate in Handelstagen (G-02)
+    confirm_min_rs: 80                     # G-05: "wichtige" Aktie = anderes Gruppenmitglied mit RS >= 80 (L-01)
   ranking:
     near_pivot_max_pct: 5.0
     building_base_max_below_pivot_pct: 15.0
