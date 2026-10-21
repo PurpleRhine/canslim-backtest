@@ -174,6 +174,14 @@ canslim_params:
     pe_expansion_sell_pct: 100             # KGV seit Base-Breakout +100 % [S.250]
     price_target_pe_multiplier: 2.0        # (1,3 bei Schwab-Bsp. 2,3) [S.167]
 
+  exit_signals:                            # §7.3–7.5
+    extended_min_weeks_early_stage: 18     # SELL-03: "extended" ab 18 Wochen aus 1st/2nd-stage-Base [S.263]
+    extended_min_weeks_late_stage: 12      # bzw. 12 Wochen aus Late-stage-Base [S.263]
+    climax_up_days: [[7, 8], [8, 10]]      # SELL-04: 7 von 8 bzw. 8 von 10 Tagen up [S.263]
+    above_200d_ma_pct: [70, 100]           # SELL-10: Kurs 70–100 %+ über der 200-Tage-Linie [S.264]
+    decline_from_peak_check_pct: 8         # WEAK-05: ab −8 % vom Peak prüfen [S.268–269]
+    decline_from_peak_sell_pct: [12, 15]   # Verkauf erwägen > 12 bzw. 15 %
+
   portfolio:
     max_positions_by_capital_usd:
       "<=3000": 2
@@ -228,6 +236,12 @@ implementation:
   exit:
     tight_stop_pct_under_pressure: 4       # LOSS-03 (3–4 %): Stop-Abstand bei uptrend_under_pressure
     tight_stop_pct_correction: 3           # LOSS-03 / M-41: Stop-Abstand bei correction
+    extended_min_weeks: 18                 # "langer Lauf" für SELL-03/04/05: ohne Stage-Zählung der 1st/2nd-stage-Wert
+    railroad_min_range_mult: 1.5           # SELL-05: beide Wochen-Ranges >= 1,5x Median der 10 Wochen davor ("groß")
+    railroad_range_similarity: 0.75        # kleinere Range >= 75 % der größeren ("ähnlich")
+    railroad_min_volume_mult: 1.5          # beide Wochenvolumen >= 1,5x Ø 10 Wochen davor ("sehr hoch")
+    railroad_max_close_gain_pct: 1.0       # 2. Woche schließt höchstens 1 % über der 1. ("nur leicht im Plus")
+    brk04_prior_rise_days: 126             # BRK-04: 200-Tage-Linie stieg die 6 Monate davor ("nach langem Anstieg")
   llm:
     enabled: false                         # erst einschalten, wenn API-Key gesetzt
     cheap_model: "claude-haiku-5-5"

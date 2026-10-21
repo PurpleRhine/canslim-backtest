@@ -59,7 +59,9 @@ streamlit run dashboard/app.py # Dashboard
 - **Fehlende MUST-Daten deckeln das Tier auf C** (z. B. keine EDGAR-Daten, IPO mit < 4 Geschäftsjahren). Nur Demo-Läufe setzen `allow_missing_must`.
 - **Marktzustand startet in `correction`**; erst ein Follow-Through Day erlaubt Käufe (M-24). Der Backtest warnt, wenn weniger als `warmup_days` Index-Historie vor dem Start liegt.
 - **LOSS-03:** Ist der Markt unter Druck bzw. in Korrektur, wird der Stop offener Positionen auf 4 % bzw. 3 % unter Einstand angehoben (nie über einen schon höheren Breakeven-Stop hinweg gesenkt).
-- **Nach der 8-Wochen-Regel** gibt es kein festes Gewinnziel mehr (PROFIT-03, HOLD-01); verkauft wird über die technischen Signale.
+- **Nach der 8-Wochen-Regel** gibt es kein festes Gewinnziel mehr (PROFIT-03, HOLD-01); verkauft wird über die technischen Signale:
+  RS < 70 (WEAK-06), Wochenschluss unter der 10-Wochen-Linie (BRK-05/06) und nach langem Lauf (≥ 18 Wochen) Exhaustion Gap,
+  Climax-Run, Railroad Tracks (SELL-03/04/05) und eine nach unten drehende 200-Tage-Linie (BRK-04). SELL-10 und WEAK-05 sind nur Warnungen.
 - **Industriegruppen (§8):** Gruppe = SIC-Code der SEC (kleine Gruppen zusammengefasst). Ohne Bestätigung durch eine andere
   Aktie der Gruppe mit RS ≥ 80 (G-05) und in den schwächsten ~10 % der Gruppen (G-02) gibt es höchstens Tier C. Die Codes
   liegen in `data/sic.json` (erster Screen lädt sie, ~0,13 s je Firma; danach 90 Tage wiederverwendet), die Gruppenrangliste
@@ -116,7 +118,8 @@ entstehen erst im Paper- oder Live-Modus.
 - [ ] Weitere Muster: Double Bottom, High Tight Flag, Ascending Base, Stage-Zählung.
 - [ ] I (institutionelle Eigner, 13F) ergänzen.
 - [x] Industriegruppen-Ranking (SIC-Codes), G-02/G-05. Offen: G-03 (Sektoren mit den meisten neuen Hochs).
-- [ ] Weitere Verkaufsregeln: Climax-Run, Railroad Tracks, Kanallinie, RS < 70, Gruppen-Wash-over.
+- [x] Verkaufsregeln Climax-Run, Railroad Tracks, RS < 70, 200-Tage-Linie dreht. Offen: Kanallinie (SELL-09),
+  Gruppen-Wash-over (G-07), Split-Run-up (SELL-07), Stage-Zählung (WEAK-03, 12-Wochen-Grenze für Late-stage-Bases).
 - [ ] Claude-Review: 10-Q-Auszüge für Kandidaten laden und `review_candidates()` in `pipeline/runs.py` anbinden.
 - [x] `daily_check`: Positionen vom Broker holen, `evaluate_exit()` anwenden, Stop-Orders setzen.
 - [ ] Performance: Backtest über ~6.000 Aktien beschleunigen (Vorfilter, Caching).

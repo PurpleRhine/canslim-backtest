@@ -199,6 +199,14 @@ canslim_params:
     pe_expansion_sell_pct: 100             # KGV seit Base-Breakout +100 % [S.250]
     price_target_pe_multiplier: 2.0        # (1,3 bei Schwab-Bsp. 2,3) [S.167]
 
+  exit_signals:                            # §7.3–7.5
+    extended_min_weeks_early_stage: 18     # SELL-03: "extended" ab 18 Wochen aus 1st/2nd-stage-Base [S.263]
+    extended_min_weeks_late_stage: 12      # bzw. 12 Wochen aus Late-stage-Base [S.263]
+    climax_up_days: [[7, 8], [8, 10]]      # SELL-04: 7 von 8 bzw. 8 von 10 Tagen up [S.263]
+    above_200d_ma_pct: [70, 100]           # SELL-10: Kurs 70–100 %+ über der 200-Tage-Linie [S.264]
+    decline_from_peak_check_pct: 8         # WEAK-05: ab −8 % vom Peak prüfen [S.268–269]
+    decline_from_peak_sell_pct: [12, 15]   # Verkauf erwägen > 12 bzw. 15 %
+
   portfolio:
     max_positions_by_capital_usd:
       "<=3000": 2
@@ -695,6 +703,12 @@ canslim_params:
 | Industriegruppen (G-02, §9) | 197 IBD-Gruppen, Rang nach 6-Monats-Kursperformance | **SIC-Code** der Firma (SEC-Stammdaten); Gruppen mit < 3 Mitgliedern im Universum werden auf 3 bzw. 2 Stellen zusammengefasst; Gruppenrang = Median der 6-Monats-Performance der Mitglieder (`implementation.groups`); „Top 20“ / „Bottom 20“ von 197 anteilig auf die eigene Gruppenzahl übertragen | IBD-Gruppen sind proprietär, SIC ist frei verfügbar; nur liquide Aktien zählen als Mitglieder (G-11). Der SIC-Code ist der **heutige** Stand, nicht point-in-time (kleiner Lookahead im Backtest) |
 | Gruppenbestätigung (G-05) | ≥ 1 andere „wichtige“ Aktie der Gruppe | anderes Gruppenmitglied mit **RS ≥ 80** (`confirm_min_rs`); MUST – ohne Gruppe (kein SIC-Code) höchstens Tier C | „wichtig“ ist im Buch nicht definiert; RS ≥ 80 = Leader-Schwelle L-01 |
 | Bottom-Gruppen (G-02) | „nie etwas aus den Bottom 20 besitzen“ | AVOID-Regel `G-02_bottom`: höchstens Tier C (kein Kauf), erscheint unter Warnungen | „nie“ ist härter als SHOULD; Top-Gruppe bleibt SHOULD |
+| „Nach langem Lauf“ (SELL-03/04/05) | 18 Wochen aus 1st/2nd-stage-, 12 aus Late-stage-Base | **18 Wochen** seit Kauf (`implementation.exit.extended_min_weeks`) | Stage-Zählung fehlt noch; der höhere Wert verkauft nicht zu früh |
+| Climax-Run (SELL-04) | 7 von 8 / 8 von 10 Tagen up; Wochen-Range größer als jede seit Laufbeginn | beide Bedingungen zusammen; Laufbeginn = Kaufdatum; laufende Woche zählt mit | Range-Rekord und Up-Tage zusammen vermeiden Fehlsignale in normalen Anstiegen |
+| Railroad Tracks (SELL-05) | zwei Wochen, ähnlich große Range, sehr hohes Volumen, 2. Woche kaum höher | Ranges ≥ 1,5× Median der 10 Wochen davor und ≥ 75 % voneinander; Volumen ≥ 1,5× Ø; 2. Woche ≤ +1 %; 1. Woche ein Anstieg; nur abgeschlossene Wochen | Buch nennt keine Zahlen; muss kalibriert werden |
+| 200-Tage-Linie dreht (BRK-04) | „dreht nach langem Anstieg nach unten“ | Linie heute unter dem Wert vor 20 Tagen, der über dem Wert 6 Monate davor lag; nur nach langem Lauf (≥ 18 Wochen seit Kauf) | in einer langen, tiefen Base dreht die Linie oft schon vor dem Breakout |
+| RS < 70 (WEAK-06) | Verkaufssignal | Verkauf, außer während der 8-Wochen-Regel; im täglichen Check das RS des letzten Screens (≤ 7 Tage alt, `data/runs/rs_*.parquet`) | RS braucht alle Aktien; der tägliche Check lädt nur gehaltene Titel |
+| Warnungen statt Verkauf | SELL-10 „selten genutzt“, WEAK-05 „Verkauf erwägen“ | SELL-10 (≥ 70 % über der 200-Tage-Linie) und WEAK-05 (≥ 12 % unter dem Hoch seit Kauf) erscheinen nur als Warnung im Journal | Buch formuliert sie als Abwägung, nicht als feste Regel |
 | Index-Volumen (M-01, M-21) | Volumen der Börse (NYSE bzw. Nasdaq gesamt) | **offen:** Volumen der ETFs SPY/QQQ/DIA | Alpaca liefert keine Indizes; ETF-Volumen hängt an Fondsflüssen, QQQ = Nasdaq-100 statt Composite. Vorschlag: Summe des Volumens aller Aktien einer Börse aus der Kursablage |
 
 **Was das Buch NICHT liefert:** exakte Formeln für EPS-, RS-, Composite-, SMR- und Acc/Dis-Rating (proprietär); konkrete Positionsgrößen in % des Kapitals (nur Anzahl Positionen und Pyramiding-Logik); Slippage- und Kommissionsmodelle; Regeln für Nicht-US-Märkte.

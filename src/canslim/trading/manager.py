@@ -72,9 +72,12 @@ def reconcile(pf: Portfolio, held: dict[str, dict], today: pd.Timestamp, events:
 
 
 def manage_day(pf: Portfolio, broker: Broker, market_state: str, daily: dict[str, pd.DataFrame],
-               watchlist: pd.DataFrame | None, today: pd.Timestamp) -> list[dict]:
+               watchlist: pd.DataFrame | None, today: pd.Timestamp,
+               rs_ratings: dict[str, float] | None = None) -> list[dict]:
     """daily: Indikator-DataFrames (technicals.add_indicators) bis einschließlich heute.
-    watchlist: letzter Screen (Spalten symbol, tier, timing, pivot)."""
+    watchlist: letzter Screen (Spalten symbol, tier, timing, pivot).
+    rs_ratings: RS Rating je Symbol aus dem letzten Screen (WEAK-06); None -> nicht geprüft."""
+    rs_ratings = rs_ratings or {}
     events: list[dict] = []
     reconcile(pf, broker.positions(), today, events)
     equity, cash = broker.equity(), broker.cash()
@@ -89,7 +92,7 @@ def manage_day(pf: Portfolio, broker: Broker, market_state: str, daily: dict[str
             _event(events, "no_data", sym)
             continue
         reason, warnings = evaluate_exit(pos, ind, weekly(ind[["open", "high", "low", "close", "volume"]]),
-                                         market_state)
+                                         market_state, rs_ratings.get(sym))
         for w in warnings:
             _event(events, "warning", sym, signal=w)
         if reason:

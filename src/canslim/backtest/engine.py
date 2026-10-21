@@ -187,7 +187,8 @@ def run_backtest(bars: dict[str, pd.DataFrame], cfg: BacktestConfig,
             day = ind[sym].loc[:d]
             if not len(day) or day.index[-1] != d:
                 continue
-            reason, _ = evaluate_exit(p, day, weekly(day[["open", "high", "low", "close", "volume"]]), state)
+            rs_val = rs.at[d, sym] if d in rs.index and sym in rs.columns else None
+            reason, _ = evaluate_exit(p, day, weekly(day[["open", "high", "low", "close", "volume"]]), state, rs_val)
             if reason:
                 pending.append({"symbol": sym, "side": "sell", "reason": reason})
             elif confirmed and pyramid_signal(p, float(day["close"].iloc[-1])):

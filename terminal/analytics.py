@@ -448,7 +448,8 @@ def r_histogram(trades: pd.DataFrame) -> list[tuple[str, int, str]]:
 
 EXIT_LABELS = [("LOSS-01", "LOSS-01 Stop"), ("LOSS-03", "LOSS-03 enger Stop"), ("LOSS-10", "LOSS-10 Breakeven"),
                ("PROFIT-01", "PROFIT-01 Ziel"), ("BRK-06", "BRK-06 unter 10W"), ("BRK-05", "BRK-05 unter 10W"),
-               ("SELL-03", "SELL-03 Gap"), ("OPEN", "offen")]
+               ("SELL-03", "SELL-03 Gap"), ("SELL-04", "SELL-04 Climax"), ("SELL-05", "SELL-05 Railroad"),
+               ("BRK-04", "BRK-04 200T dreht"), ("WEAK-06", "WEAK-06 RS < 70"), ("OPEN", "offen")]
 
 
 def exit_label(reason: str | None) -> str:

@@ -20,7 +20,11 @@ CHECK_TEXT = {"U-universe": "Universum: Preis, Volumen, Historie", "C-02+": "Q-E
               "B-handle_upper_half": "Handle in der oberen Hälfte der Base", "B-handle_depth": "Handle-Tiefe ≤ 12 %",
               "B-handle_above_10w": "Handle über der 10-Wochen-Linie", "B-05_tight": "Tightness: enge Wochenschlüsse",
               "B-06_dry_up": "Volume Dry-up am Base-Tief/Handle", "B-08_depth": "Base-Tiefe ≤ 35 % (nicht wide & loose)",
-              "B-09_not_v": "keine V-Form (rechte Seite ≥ 3 Wochen)"}
+              "B-09_not_v": "keine V-Form (rechte Seite ≥ 3 Wochen)",
+              "G-02": "Gruppe in den Top ~10 % (6-Monats-Performance)",
+              "G-02_bottom": "Warnung: Gruppe in den schwächsten ~10 % (G-02)",
+              "G-05": "Gruppenbestätigung: weitere Aktie der Gruppe mit RS ≥ 80"}
+WARN_TRUE = {"C-11_decel_warning", "G-02_bottom"}   # Warnungen: True ist schlecht
 RANGES = {"3M": 3, "6M": 6, "1J": 12}
 
 
@@ -294,7 +298,7 @@ def _checks(row: dict | None) -> None:
     for k, v in row["checks"].items():
         rid = k.split("_")[0].replace("+", "").replace("bull", "")
         text = CHECK_TEXT.get(k) or texts.get(k) or texts.get(rid) or k
-        if k == "C-11_decel_warning":       # Warnung: True ist schlecht
+        if k in WARN_TRUE:
             g, c = ("✕", "dn") if v else ("●", "up") if v is not None else ("–", "mut")
         else:
             g, c = ui.rule_glyph(v)

@@ -133,6 +133,8 @@ def full_screen(as_of: date | None = None, demo: bool = False, symbols: list[str
         log.info("Claude-Review: TODO – Dokumente (10-Q-Auszüge) für Top-Kandidaten laden und review_candidates() aufrufen")
 
     store.save_run(last_day.date(), res, market.summary(last_day), groups.table)
+    if not rs.loc[:last_day].empty:
+        store.save_rs(last_day.date(), rs.loc[:last_day].iloc[-1])
     return res
 
 
@@ -185,7 +187,10 @@ def daily_check(as_of: date | None = None, demo: bool = False) -> dict:
         return out
 
     ind = {s: add_indicators(b) for s, b in bars.items() if s not in idx_syms}
-    out["events"] = manage_day(pf, broker, summary["state"], ind, watch, last_day)
+    # RS braucht den Querschnitt aller Aktien -> Wert aus dem letzten Screen (Mo/Do), höchstens eine Woche alt
+    rs_last = None if demo else store.load_latest_rs(as_of)
+    rs_today = rs_last[1] if rs_last and (as_of - rs_last[0]).days <= 7 else None
+    out["events"] = manage_day(pf, broker, summary["state"], ind, watch, last_day, rs_today)
     out["positions"] = {s: {"shares": p.shares, "entry": round(p.entry_price, 2), "stop": round(p.stop or 0, 2),
                             "since": p.entry_date.date().isoformat()} for s, p in pf.positions.items()}
     out["pending_buys"] = pf.pending_buys

@@ -87,6 +87,19 @@ def save_run(as_of: date, results: pd.DataFrame, market: dict, groups: pd.DataFr
     return stem.with_suffix(".parquet")
 
 
+def save_rs(as_of: date, rs: pd.Series) -> None:
+    """RS Rating aller Aktien eines Screens (der Screen selbst speichert nur RS >= 80); für WEAK-06 im täglichen Check."""
+    rs.dropna().rename("rs_rating").to_frame().to_parquet(runs_dir() / f"rs_{as_of.isoformat()}.parquet")
+
+
+def load_latest_rs(as_of: date | None = None) -> tuple[date, dict[str, float]] | None:
+    files = sorted(f for f in runs_dir().glob("rs_*.parquet")
+                   if as_of is None or date.fromisoformat(f.stem[3:]) <= as_of)
+    if not files:
+        return None
+    return date.fromisoformat(files[-1].stem[3:]), pd.read_parquet(files[-1])["rs_rating"].to_dict()
+
+
 def latest_run() -> tuple[pd.DataFrame, dict] | None:
     files = sorted(runs_dir().glob("screen_*.parquet"))
     if not files:
