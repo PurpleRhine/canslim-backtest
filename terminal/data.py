@@ -12,6 +12,7 @@ Erlaubte Importe aus canslim (SPEC §1.4 und die dort dokumentierten Ausnahmen):
 
 from __future__ import annotations
 
+import gzip
 import json
 import logging
 import os
@@ -116,6 +117,8 @@ def load_backtest(root_dir: str, stem: str) -> dict:
     out["equity"] = pd.read_parquet(eq_f).iloc[:, 0] if eq_f.exists() else pd.Series(dtype=float)
     out["trades"] = pd.read_parquet(tr_f) if tr_f.exists() else pd.DataFrame()
     out["stats"] = json.loads(st_f.read_text()) if st_f.exists() else {}
+    rep = d / f"{stem}.report.md"                     # Diagnose-Bericht (canslim backtest)
+    out["report"] = rep.read_text(encoding="utf-8") if rep.exists() else None
     return out
 
 
@@ -433,18 +436,24 @@ def company(root_dir: str, symbol: str) -> dict:
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def fundamentals_history(root_dir: str, symbol: str) -> dict | None:
-    """Quartalswachstum EPS/Umsatz (8 Quartale) und Jahres-EPS aus data/edgar/facts_<CIK>.json.
+    """Quartalswachstum EPS/Umsatz (8 Quartale) und Jahres-EPS aus data/edgar/facts_<CIK>.json(.gz).
     Nur lesend; nutzt die reinen Funktionen des Kerns (SPEC §1.4, dokumentierte Ausnahme)."""
     from canslim.data.edgar import annual_series, facts_to_frame, quarterly_series
     from canslim.screen.fundamentals import yoy_growth
 
     cik = company(root_dir, symbol).get("cik")
-    f = Path(root_dir) / "edgar" / f"facts_{cik}.json" if cik else None
-    if f is None or not f.exists():
+    if not cik:
         return None
-    try:
-        frame = facts_to_frame(json.loads(f.read_text()))
-    except ValueError:
+    gz, plain = Path(root_dir) / "edgar" / f"facts_{cik}.json.gz", Path(root_dir) / "edgar" / f"facts_{cik}.json"
+    try:                                     # der Kern legt die Dateien gzip-komprimiert ab (ältere: unkomprimiert)
+        if gz.exists():
+            raw = gzip.decompress(gz.read_bytes())
+        elif plain.exists():
+            raw = plain.read_text()
+        else:
+            return None
+        frame = facts_to_frame(json.loads(raw))
+    except (ValueError, OSError):
         return None
     if frame.empty:
         return None

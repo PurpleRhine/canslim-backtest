@@ -65,3 +65,13 @@ def test_stored_bars_without_raw_columns_are_reloaded(tmp_store):
     store.save_bars("AAA", old)
     sync_bars(prov, ["AAA"], date(2024, 3, 1), date(2026, 10, 20))
     assert prov.calls[-1] == (["AAA"], pd.Timestamp("2024-03-01"))
+
+
+def test_full_reload_keeps_longer_stored_history(tmp_store):
+    prov = FakeProvider()
+    sync_bars(prov, ["AAA"], date(2024, 1, 2), date(2026, 10, 16))           # lange Historie (Backtest)
+    prov.factor["AAA"] = 0.5                                                 # Split
+    res = sync_bars(prov, ["AAA"], date(2025, 6, 2), date(2026, 10, 20))     # täglicher Lauf: kürzeres Fenster
+    assert prov.calls[-1] == (["AAA"], pd.Timestamp("2024-01-02"))          # ab Beginn der Ablage neu
+    assert store.load_bars("AAA").index[0] == pd.Timestamp("2024-01-02")
+    assert res["AAA"].index[0] >= pd.Timestamp("2025-06-02")                # Rückgabe weiter nur das Fenster

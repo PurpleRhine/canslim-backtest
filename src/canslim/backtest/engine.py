@@ -20,6 +20,7 @@ Bekannte Grenzen (bitte im Kopf behalten):
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -36,6 +37,28 @@ from canslim.trading.manager import Portfolio, manage_day
 log = logging.getLogger(__name__)
 
 
+def eligible_symbols(stocks: dict[str, pd.DataFrame], start: pd.Timestamp, end: pd.Timestamp) -> set[str]:
+    """Vorfilter: Aktien, die im Zeitraum an mindestens einem Tag Mindestpreis und Liquidität (Universums-
+    filter, damals gehandelte Werte) erfüllen. Nur sie können je gescreent oder gekauft werden; Aktien, die
+    nie handelbar waren, ändern also kein Ergebnis – das RS-Ranking läuft trotzdem über alle Aktien."""
+    u, impl = P("canslim_params", "universe", default={}), P("implementation", "universe", default={})
+    min_price = impl.get("min_price_usd") or min(u.get("min_price_nasdaq", 15), u.get("min_price_nyse", 20))
+    min_dollar = impl.get("min_avg_dollar_volume", 5_000_000)
+    min_shares = impl.get("min_avg_volume_shares", 300_000)
+    out = set()
+    lo = start - pd.Timedelta(days=90)
+    for sym, b in stocks.items():
+        w = b.loc[lo:end]
+        if len(w) < 50:
+            continue
+        price = w["close_raw"] if "close_raw" in w else w["close"]
+        shares = (w["volume_raw"] if "volume_raw" in w else w["volume"]).rolling(50, min_periods=50).mean()
+        dollar = (w["close"] * w["volume"]).rolling(50, min_periods=50).mean()
+        if bool(((price >= min_price) & (shares >= min_shares) & (dollar >= min_dollar)).any()):
+            out.add(sym)
+    return out
+
+
 @dataclass
 class BacktestConfig:
     start: pd.Timestamp
@@ -46,6 +69,7 @@ class BacktestConfig:
     index_symbols: tuple[str, ...] = ("SPY", "QQQ", "DIA")
     min_tier: tuple[str, ...] = ("A", "B")
     allow_missing_must: bool = False             # True nur für Demo-Läufe ohne Fundamentaldaten
+    compact: bool = True                         # Indikatoren als float32 (halber Speicher bei langen Läufen)
 
 
 @dataclass
@@ -55,6 +79,10 @@ class BacktestResult:
     screens: dict[pd.Timestamp, pd.DataFrame] = field(default_factory=dict)
     market_states: pd.Series | None = None
     journal: list[dict] = field(default_factory=list)   # Ereignisse von manage_day je Tag (wie data/journal.jsonl)
+    cash: pd.Series | None = None                        # Cash je Tag (Investitionsquote)
+    positions: pd.Series | None = None                   # Anzahl Positionen je Tag
+    universe: dict = field(default_factory=dict)         # Größen: Aktien gesamt / handelbar (Vorfilter)
+    market_events: list[dict] = field(default_factory=list)  # FTD, Distribution Days, Korrekturen
 
     def stats(self) -> dict:
         eq = self.equity.dropna()
@@ -85,6 +113,7 @@ def run_backtest(bars: dict[str, pd.DataFrame], cfg: BacktestConfig,
                  exchanges: dict[str, str] | None = None,
                  sic_map: dict[str, dict] | None = None) -> BacktestResult:
     """sic_map: Symbol -> {sic, name} für die Industriegruppen (G-02/G-05, A6); None -> G-Regeln nicht geprüft."""
+    t0 = time.time()
     idx_syms = [s for s in cfg.index_symbols if s in bars]
     if not idx_syms:
         raise ValueError("Mindestens ein Index-Proxy (z. B. SPY) wird benötigt.")
@@ -94,27 +123,43 @@ def run_backtest(bars: dict[str, pd.DataFrame], cfg: BacktestConfig,
                     "'correction' und braucht erst einen FTD.", warmup, cfg.start.date())
     stocks = {s: b for s, b in bars.items() if s not in idx_syms}
     market = compute_market_timeline({s: bars[s] for s in idx_syms})
-    ind = {s: add_indicators(b) for s, b in stocks.items()}
     closes = pd.DataFrame({s: b["close"] for s, b in stocks.items()})
-    rs = rs_ratings(closes)
+    if cfg.compact:
+        closes = closes.astype("float32")
+    rs = rs_ratings(closes)                                   # RS über ALLE Aktien (wie live)
+    del closes
+    elig = eligible_symbols(stocks, cfg.start, cfg.end)
+    log.info("Backtest %s – %s: %d Aktien, davon %d im Zeitraum handelbar", cfg.start.date(), cfg.end.date(),
+             len(stocks), len(elig))
+    ind = {}
+    for s in sorted(elig):
+        i = add_indicators(stocks[s])
+        ind[s] = i.astype({c: "float32" for c in i.columns if i[c].dtype == "float64"}) if cfg.compact else i
     ref_close = bars[idx_syms[0]]["close"]
-    rsl = {s: rs_line(b["close"], ref_close) for s, b in stocks.items()}
+    rsl = {s: rs_line(stocks[s]["close"], ref_close) for s in elig}
+    log.info("Indikatoren fertig nach %.0f s", time.time() - t0)
 
     dates = bars[idx_syms[0]].loc[cfg.start : cfg.end].index
+    n_screens = sum(d.weekday() in cfg.screen_weekdays for d in dates)
     sim = SimBroker(cfg.initial_equity, cfg.slippage_bps)
     pf = Portfolio()
     watch = pd.DataFrame()
     group_of: dict[str, str] = {}
-    equity_curve, screens, journal = {}, {}, []
+    equity_curve, cash_curve, pos_curve, screens, journal = {}, {}, {}, {}, []
+    t_loop, done = time.time(), 0
+    # Einzelentscheidungen stehen im Journal des Ergebnisses; im Log nur Fortschritt (sonst Millionen Zeilen)
+    mlog = logging.getLogger("canslim.trading.manager")
+    old_level = mlog.level
+    mlog.setLevel(logging.WARNING)
 
     def bar(sym: str, d: pd.Timestamp):
-        b = stocks.get(sym)
+        b = ind.get(sym)
         return b.loc[d] if b is not None and d in b.index else None
 
     for d in dates:
         sim.open_day(d, lambda s: bar(s, d))                              # Orders vom Vorabend
-        sim.mark({s: float(stocks[s].at[d, "close"]) for s in sim.held if d in stocks[s].index})
-        equity_curve[d] = sim.equity()
+        sim.mark({s: float(ind[s].at[d, "close"]) for s in sim.held if s in ind and d in ind[s].index})
+        equity_curve[d], cash_curve[d], pos_curve[d] = sim.equity(), sim.cash(), len(sim.held)
         state = market.state_on(d).value
 
         if d.weekday() in cfg.screen_weekdays:
@@ -126,6 +171,11 @@ def run_backtest(bars: dict[str, pd.DataFrame], cfg: BacktestConfig,
                 group_of = dict(groups.members)
             watch = res if res.empty else res[res["tier"].isin(cfg.min_tier) & res["timing"].isin(
                 ["near_pivot", "building"]) & res["pivot"].notna()]
+            done += 1
+            if done % 25 == 0 or done == n_screens:
+                el = time.time() - t_loop
+                log.info("Screen %d/%d (%s) · Equity %.0f · %.0f min vergangen, noch ~%.0f min", done, n_screens,
+                         d.date(), equity_curve[d], el / 60, el / done * (n_screens - done) / 60)
 
         syms = set(sim.held) | set(pf.positions) | set(pf.pending_buys) | set(pf.exits) | set(pf.swap_buys)
         if not watch.empty:
@@ -136,6 +186,11 @@ def run_backtest(bars: dict[str, pd.DataFrame], cfg: BacktestConfig,
         if events:
             journal.append({"date": d, "events": events})
 
+    mlog.setLevel(old_level)
     trades = sim.trades + sim.open_trades(dates[-1])
+    log.info("Backtest fertig nach %.0f min", (time.time() - t0) / 60)
     return BacktestResult(pd.Series(equity_curve, name="equity"), pd.DataFrame(trades), screens,
-                          market.states.loc[cfg.start : cfg.end], journal)
+                          market.states.loc[cfg.start : cfg.end], journal,
+                          pd.Series(cash_curve, name="cash"), pd.Series(pos_curve, name="positions"),
+                          {"stocks": len(stocks), "eligible": len(elig)},
+                          [e for e in market.events if cfg.start <= e["date"] <= cfg.end])

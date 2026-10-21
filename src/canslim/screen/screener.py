@@ -23,6 +23,17 @@ log = logging.getLogger(__name__)
 FundamentalsFn = Callable[[str, pd.Timestamp], FundamentalResult | None]
 
 
+def base_window(ind: pd.DataFrame) -> pd.DataFrame:
+    """Tagesdaten, die bases.detect_base höchstens nutzt: Lookback (65 Wochen) + 26 Wochen vor dem Base-Hoch
+    (B-01) + 10 Wochen für die 10-Wochen-Linie, mit Reserve; die angeschnittene erste Woche fällt weg."""
+    weeks = int(P("implementation", "bases", "lookback_weeks", default=65)) + 27 + 12 + 6
+    cut = ind.index[-1] - pd.Timedelta(weeks=weeks)
+    if ind.index[0] >= cut:
+        return ind
+    start = cut + pd.Timedelta(days=(4 - cut.weekday()) % 7 + 1)          # Montag nach dem ersten Freitag
+    return ind.loc[start:]
+
+
 def screen_universe(as_of: pd.Timestamp, indicators: dict[str, pd.DataFrame], rs: pd.DataFrame,
                     market_state: str, fundamentals_fn: FundamentalsFn | None = None,
                     rs_lines: dict[str, pd.DataFrame] | None = None,
@@ -75,8 +86,8 @@ def screen_universe(as_of: pd.Timestamp, indicators: dict[str, pd.DataFrame], rs
             for k in ("C-02", "A-01", "A-05"):
                 checks.setdefault(k, None)
 
-        # --- Base
-        base = B.detect_base(weekly(ind[["open", "high", "low", "close", "volume"]]))
+        # --- Base (nur das Fenster, das detect_base braucht: schneller bei langer Historie, gleiches Ergebnis)
+        base = B.detect_base(weekly(base_window(ind)[["open", "high", "low", "close", "volume"]]))
         checks.update({k: v for k, v in base.checks.items()})
         if not base.found:
             checks["B-02"] = False  # keine fertige Base (z. B. Kurs macht noch neue Tiefs) -> kein Tier A/B

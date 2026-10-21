@@ -31,8 +31,11 @@ def sync_bars(provider, symbols: list[str], start: date, end: date) -> dict[str,
     start_ts, end_ts = pd.Timestamp(start), pd.Timestamp(end)
     full: list[str] = []
     incremental: dict[str, pd.DataFrame] = {}
+    first_day: dict[str, pd.Timestamp] = {}     # Beginn der gespeicherten Historie (für Neuladen nach Splits)
     for s in symbols:
         old = store.load_bars(s)
+        if old is not None and not old.empty:
+            first_day[s] = old.index[0]
         if (old is None or old.empty or not set(RAW_COLUMNS) <= set(old.columns)
                 or old.index[0] > start_ts + pd.Timedelta(days=7)
                 or old.index[-1] < end_ts - pd.Timedelta(days=MAX_GAP_DAYS)):
@@ -60,9 +63,17 @@ def sync_bars(provider, symbols: list[str], start: date, end: date) -> dict[str,
 
     n_incremental = len(out)
     if full:
-        fetched = provider.get_bars(sorted(full), start, end)
-        for s, b in fetched.items():
-            store.save_bars(s, b)
-            out[s] = b.loc[start_ts:end_ts]
+        # Nach Split/Dividende die GANZE gespeicherte Historie neu laden (z. B. ab 2016 für den Backtest),
+        # nicht nur das Fenster dieses Laufs – sonst ginge die ältere Historie verloren.
+        early = sorted(s for s in full if first_day.get(s, start_ts) < start_ts)
+        normal = sorted(s for s in full if s not in early)
+        batches = [(normal, start)] if normal else []
+        if early:
+            batches.append((early, min(first_day[s] for s in early).date()))
+        for syms, since in batches:
+            fetched = provider.get_bars(syms, since, end)
+            for s, b in fetched.items():
+                store.save_bars(s, b)
+                out[s] = b.loc[start_ts:end_ts]
     log.info("Kurse: %d inkrementell, %d komplett geladen", n_incremental, len(out) - n_incremental)
     return out

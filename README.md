@@ -44,6 +44,19 @@ streamlit run dashboard/app.py # Dashboard
 2. `canslim screen` – lädt Kurse (Alpaca) und Fundamentaldaten (EDGAR), speichert das Ergebnis in `data/runs/`.
 3. `canslim backtest --start 2018-01-01 --end 2025-12-31` – nutzt die lokal gespeicherten Kurse.
 
+## Langer Backtest mit Diagnose-Bericht
+
+```bash
+canslim history --start 2016-01-01      # Kurshistorie (Alpaca Basic: ab 2016), einmalig ~15–30 min
+canslim backtest --name backtest_v1     # Start = erster Tag mit 300 Handelstagen Vorlauf (≈ April 2017)
+```
+Der Backtest nutzt dieselben Regeln wie der Live-Betrieb (Screen, Gruppen, Fondsregeln, Alpaca-ähnliche Ausführung),
+Fundamentaldaten point-in-time aus EDGAR, **ohne Claude**. Am Ende entsteht `data/runs/<name>.report.md` – Ergebnis vs.
+S&P 500, Jahre, Ausstiege je Regel mit Kursverlauf danach, Einstiege nach Merkmalen (Breakout-Volumen, Base-Tiefe, RS,
+Abstand zum Pivot …), Marktrichtung, Screening-Trichter, Fondsregeln, verpasste Gewinner und automatisch erkannte
+Auffälligkeiten. Der Bericht steht auch im Terminal (F6). Laufzeit über ~9 Jahre: einige Stunden, Speicher ~1–2 GB.
+Bekannte Verzerrung: Alpaca liefert nur heute aktive Aktien (Survivorship Bias).
+
 ## Betrieb auf Hetzner
 
 `deploy/setup_hetzner.sh` richtet einen frischen Ubuntu-Server ein (Firewall, Tailscale, venv, systemd-Timer):
@@ -157,7 +170,7 @@ entstehen erst im Paper- oder Live-Modus.
   Gruppen-Wash-over (G-07), Split-Run-up (SELL-07), Stage-Zählung (WEAK-03, 12-Wochen-Grenze für Late-stage-Bases).
 - [x] Claude-Review: 10-Q-Auszüge für Kandidaten laden und `review_candidates()` in `pipeline/runs.py` anbinden.
 - [x] `daily_check`: Positionen vom Broker holen, `evaluate_exit()` anwenden, Stop-Orders setzen.
-- [ ] Performance: Backtest über ~6.000 Aktien beschleunigen (Vorfilter, Caching).
+- [x] Performance: Backtest über ~6.000 Aktien (Vorfilter, Caching der Fundamentaldaten, float32, Base-Fenster).
 
 ## Struktur
 

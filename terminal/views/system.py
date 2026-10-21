@@ -31,6 +31,7 @@ def render() -> None:
     with right:
         _stats(root, bt, acct, spy, tl)
     _heatmap(bt, tl)
+    _report(bt)
     a, b, c = st.columns([1.4, 1, 1])
     with a:
         _runs(root)
@@ -38,6 +39,15 @@ def render() -> None:
         _quality(root)
     with c:
         _config(root)
+
+
+def _report(bt) -> None:
+    with ui.panel("report", "Backtest-Bericht", bt["stem"] if bt else ""):
+        if not bt or not bt.get("report"):
+            st.html(ui.empty("Kein Bericht zu diesem Backtest (entsteht mit `canslim backtest`)."))
+            return
+        with st.expander("Bericht anzeigen (Ergebnis, Regeln, Schwellen, verpasste Gewinner, Auffälligkeiten)"):
+            st.markdown(bt["report"])
 
 
 def _curves(bt, acct, spy) -> None:
@@ -181,7 +191,7 @@ def _quality(root: str) -> None:
         rows.append(("Q-EPS vorhanden (im Screen)", f"{has_eps} / {len(df)}", "up" if has_eps == len(df) else "amb"))
         edgar = Path(root) / "edgar"
         if edgar.exists():
-            n_facts = len(list(edgar.glob("facts_*.json")))
+            n_facts = len(list(edgar.glob("facts_*.json*")))
             rows.append(("SEC-Dateien im Zwischenspeicher", ui.num(n_facts, 0), ""))
         ends = [m.get("last_quarter_end") for m in fm if m.get("last_quarter_end")]
         rows.append(("Älteste Fundamentaldaten", min(ends) if ends else "—", ""))

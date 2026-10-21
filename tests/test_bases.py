@@ -36,3 +36,24 @@ def test_handle_collapsing_into_lower_half_is_not_a_handle():
     assert abs(b.pivot - 100) < 1                     # Pivot = Base-Hoch, nicht das Hoch des "Handles"
     assert any("Handle ungültig" in r for r in b.reasons)
     assert "B-handle_upper_half" not in b.checks
+
+
+def test_base_window_gives_identical_base_on_long_history():
+    import numpy as np
+    import pandas as pd
+
+    from canslim.data.prices import SyntheticPriceProvider
+    from canslim.screen import bases as B
+    from canslim.screen.screener import base_window
+    from canslim.screen.technicals import weekly
+
+    bars = SyntheticPriceProvider(n_symbols=12, days=2600).get_bars()
+    cols = ["open", "high", "low", "close", "volume"]
+    for sym in [s for s in bars if s.startswith("SYN")]:
+        for end in bars[sym].index[[-1, -137, -900]]:
+            daily = bars[sym].loc[:end]
+            full, short = B.detect_base(weekly(daily[cols])), B.detect_base(weekly(base_window(daily)[cols]))
+            assert (full.found, full.base_type, full.pivot, full.weeks, full.depth_pct, full.prior_uptrend_pct) == \
+                (short.found, short.base_type, short.pivot, short.weeks, short.depth_pct, short.prior_uptrend_pct)
+            assert {k: v for k, v in full.checks.items()} == {k: v for k, v in short.checks.items()}
+            assert np.isclose(full.tight_weeks or 0, short.tight_weeks or 0) and full.dry_up == short.dry_up
