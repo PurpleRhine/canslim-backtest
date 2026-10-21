@@ -241,3 +241,18 @@ def test_funnel_and_diff():
     prev = run.assign(tier=["B", "B", "-"])
     d = A.run_diff(prev, run)
     assert d["up"] == [("A1", "B", "A")] and d["out"] == ["B1"]
+
+
+def test_leaders_and_exposure_by_group():
+    run = pd.DataFrame({"symbol": ["NVDA", "AMD", "MSFT", "JPM", "XOM"], "tier": ["A", "B", "A", "C", "B"],
+                        "group_name": ["Semis", "Semis", "Software", "Banks", None]})
+    assert A.leaders_by_group(run) == [("Semis", 2), ("Software", 1)]
+    assert A.leaders_by_group(run.drop(columns="group_name")) == []
+    groups = A.symbol_groups(run, {"XOM": {"sic": "1311", "name": "Crude Petroleum"}, "NVDA": {"sic": "3674", "name": "x"},
+                                   "ZZ": {"sic": None}})
+    assert groups["NVDA"] == "Semis" and groups["XOM"] == "Crude Petroleum" and "ZZ" not in groups
+    pos = [{"symbol": "NVDA", "qty": 10, "price": 100.0}, {"symbol": "AMD", "qty": 5, "price": 100.0},
+           {"symbol": "QQQQ", "qty": 1, "price": 100.0}]
+    expo = A.exposure_by_group(pos, 10_000.0, groups)
+    assert expo[0] == ("Semis", 15.0, 2) and expo[1] == ("ohne Gruppe", 1.0, 1)
+    assert A.exposure_by_group([], 10_000.0, groups) == []

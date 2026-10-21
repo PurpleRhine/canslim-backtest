@@ -15,7 +15,7 @@ from terminal.views import common
 RULE_COLS = [("C2", "C-02", "C-02"), ("C7", "C-07", "C-07"), ("A1", "A-01", "A-01"), ("A2", "A-02", "A-02"),
              ("A5", "A-05", "A-05"), ("L1", "L-01", "L-01"), ("L5", "L-05_rs_line_high", "L-05"),
              ("B1", "B-01", "B-01"), ("HD", "B-handle_upper_half", "B-handle"), ("TI", "B-05_tight", "B-05"),
-             ("DU", "B-06_dry_up", "B-06"), ("AI", None, "Claude-Review")]
+             ("DU", "B-06_dry_up", "B-06"), ("G5", "G-05", "G-05"), ("AI", None, "Claude-Review")]
 TIMING_TEXT = {"near_pivot": ("NEAR PIVOT", "up"), "building": ("BUILDING", "amb"), "extended": ("EXTENDED", "mut"),
                "broken": ("BROKEN", "dn"), "deep_in_base": ("DEEP IN BASE", "dn"), "no_base": ("NO BASE", "mut")}
 TIMING_CHIP = {"near_pivot": "Near Pivot", "building": "Building", "extended": "Extended", "broken": "Broken",
@@ -40,9 +40,7 @@ def render() -> None:
         _ranking(run)
     with right:
         _fails(lr[1])
-        ui.html_panel("Leader nach Gruppe", "Tier A/B", ui.empty(
-            "Keine Gruppenzuordnung: Der Kern lädt keine SIC-Codes/Industriegruppen. G-05 (Gruppenbestätigung) "
-            "ist deshalb noch nicht prüfbar."))
+        _groups(lr[1])
         _diff(root, lr[1])
 
 
@@ -114,9 +112,26 @@ def _ranking(run: pd.DataFrame) -> None:
     body = ui.table(head, rows, center=set(range(15, 15 + len(RULE_COLS))), titles=titles) if rows else \
         ui.empty("Keine Treffer für diese Filter.")
     body += ('<div class="t-note" style="padding:8px 12px;border-top:1px solid #1F2733">Tier A = alle MUST-Regeln + ≥ 70 % der '
-             'SHOULD-Regeln · B = alle MUST · C = genau eine MUST verfehlt oder MUST-Daten fehlen. Kaufkandidat = Tier A/B UND '
+             'SHOULD-Regeln · B = alle MUST · C = genau eine MUST verfehlt, MUST-Daten fehlen oder Bottom-Gruppe (G-02). Kaufkandidat = Tier A/B UND '
              'Timing „Near Pivot“ UND Markt bestätigt (BUY-01). Spaltenköpfe zeigen den Regeltext.</div>')
     ui.html_panel("Rangliste · Qualität × Timing", f"{len(run)} Treffer · ● erfüllt · ✕ verfehlt · – keine Daten", body)
+
+
+def _groups(run: pd.DataFrame) -> None:
+    note = ('<div class="t-note" style="padding:8px 12px;border-top:1px solid #1F2733">G-05: Kauf nur, wenn mind. eine '
+            'weitere starke Aktie derselben Gruppe bestätigt.</div>')
+    if "group_name" not in run or run["group_name"].isna().all():
+        ui.html_panel("Leader nach Gruppe", "Tier A/B", ui.empty(
+            "Keine Gruppenzuordnung in diesem Lauf (data/sic.json fehlt oder der Lauf ist älter). "
+            "Der nächste `canslim screen` lädt die SIC-Codes.") + note)
+        return
+    g = A.leaders_by_group(run)
+    if not g:
+        ui.html_panel("Leader nach Gruppe", "Tier A/B", ui.empty("Keine Tier-A/B-Aktie in diesem Lauf.") + note)
+        return
+    mx = max(n for _, n in g)
+    ui.html_panel("Leader nach Gruppe", "Tier A/B",
+                  ui.bar_rows([(name, n / mx, "#FFB020", str(n), "", "") for name, n in g], three=True) + note)
 
 
 def _fails(run: pd.DataFrame) -> None:

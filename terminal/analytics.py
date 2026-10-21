@@ -754,6 +754,38 @@ def climax_runs(bars: dict[str, pd.DataFrame], symbols: list[str]) -> list[str]:
 
 
 # --------------------------------------------------------------------------- Screener (F3)
+def leaders_by_group(run: pd.DataFrame, top: int = 6) -> list[tuple[str, int]]:
+    """F3: Anzahl Tier-A/B-Aktien je Industriegruppe (Gruppe aus dem Screen, G-02/G-05)."""
+    if run is None or run.empty or "group_name" not in run:
+        return []
+    ab = run[run["tier"].isin(["A", "B"]) & run["group_name"].notna()]
+    return [(str(k), int(v)) for k, v in ab.groupby("group_name").size().sort_values(ascending=False).head(top).items()]
+
+
+def symbol_groups(run: pd.DataFrame | None, sic_map: dict[str, dict] | None) -> dict[str, str]:
+    """Symbol -> Gruppenname: Gruppe aus dem letzten Screen, sonst Branchenname aus data/sic.json."""
+    out = {s: str(v.get("name") or f"SIC {v['sic']}") for s, v in (sic_map or {}).items() if v.get("sic")}
+    if run is not None and not run.empty and "group_name" in run:
+        g = run.dropna(subset=["group_name"])
+        out.update(dict(zip(g["symbol"], g["group_name"].astype(str))))
+    return out
+
+
+def exposure_by_group(positions: list[dict], equity: float, groups: dict[str, str]) -> list[tuple[str, float, int]]:
+    """F1: (Gruppe, % Equity, Anzahl Positionen), größte zuerst; ohne Zuordnung unter „ohne Gruppe“."""
+    if not positions or not equity:
+        return []
+    agg: dict[str, list[float]] = {}
+    for p in positions:
+        if pd.isna(p.get("price")):
+            continue
+        name = groups.get(p["symbol"], "ohne Gruppe")
+        a = agg.setdefault(name, [0.0, 0])
+        a[0] += p["qty"] * p["price"] / equity * 100
+        a[1] += 1
+    return sorted(((k, v[0], int(v[1])) for k, v in agg.items()), key=lambda x: -x[1])
+
+
 def funnel(run: pd.DataFrame, universe_size: int | None) -> list[tuple[str, int | None, str]]:
     """Trichter: (Stufe, Anzahl oder None = nicht gespeichert, Beschreibung)."""
     if run is None or run.empty:

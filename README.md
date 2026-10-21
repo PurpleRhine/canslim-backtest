@@ -104,8 +104,7 @@ usermod -aG systemd-journal canslim && systemctl restart canslim-terminal.servic
 ```
 Dann `http://<Tailscale-IP>:8502`. Das alte Dashboard (`dashboard/app.py`, Port 8501) bleibt, bis das Terminal es ersetzt.
 
-**Leerzustände, die nur der Kern füllen kann:** Sektor-/Gruppenzuordnung (F1 Exposure, F3 Leader nach Gruppe),
-Trichterstufe „Liquidität“ (wird beim Screen nicht gespeichert), Claude-Review und -Kosten, Base-Beginn/Handle-Details,
+**Leerzustände, die nur der Kern füllen kann:** Trichterstufe „Liquidität“ (wird beim Screen nicht gespeichert), Claude-Review und -Kosten, Base-Beginn/Handle-Details,
 Stage-Zählung (M-07), Sektor-ETFs (M-09), Fed-Daten (M-10), Termine der nächsten Quartalszahlen. Im Signalmodus
 hält der Kern keine Positionen und erzeugt deshalb keine Verkaufssignale – geschlossene Trades fürs Journal
 entstehen erst im Paper- oder Live-Modus.

@@ -384,6 +384,14 @@ def load_exchanges_safe(root_dir: str) -> dict[str, str]:
         return {}
 
 
+def load_sic_safe(root_dir: str) -> dict[str, dict]:
+    """Symbol -> {sic, name} aus data/sic.json (leer, wenn nicht vorhanden)."""
+    try:
+        return store.load_sic_map()
+    except (OSError, ValueError):
+        return {}
+
+
 # --------------------------------------------------------------------------- Regeltexte, SEC
 @st.cache_data(ttl=3600, show_spinner=False)
 def rule_texts() -> dict[str, str]:

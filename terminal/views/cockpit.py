@@ -43,7 +43,7 @@ def render() -> None:
     with left:
         _watchlist(root)
     with right:
-        _exposure(acct)
+        _exposure(root, acct)
     _footer(root)
 
 
@@ -249,18 +249,29 @@ def _watchlist(root: str) -> None:
                             "BASE", "WO.", "TIEFE"], rows))
 
 
-def _exposure(acct: dict | None) -> None:
+def _exposure(root: str, acct: dict | None) -> None:
     if not acct:
         ui.html_panel("Exposure nach Sektor", "% Equity", ui.empty("Alpaca nicht verbunden."))
         return
     eq = acct["equity"] or np.nan
     weights = [(p["symbol"], p["qty"] * p["price"] / eq * 100) for p in acct["positions"]]
     biggest = max(weights, key=lambda x: x[1]) if weights else None
-    body = ui.empty("Sektor-/Gruppenzuordnung fehlt: Der Kern lädt keine SIC-Codes bzw. Industriegruppen (G-Regeln). "
-                    "Sobald er sie speichert, erscheint hier die Aufteilung.")
-    body += ui.kv([("Cash", ui.pct(acct["cash"] / eq * 100, 1, False), ""),
-                   ("Größte Einzelposition", f"{biggest[0]} {ui.pct(biggest[1], 1, False)}" if biggest else "—", "")])
-    ui.html_panel("Exposure nach Sektor", "% Equity", body)
+    lr = D.latest_run(root)
+    groups = A.symbol_groups(lr[1] if lr else None, D.load_sic_safe(root))
+    expo = A.exposure_by_group(acct["positions"], acct["equity"], groups)
+    if not acct["positions"]:
+        body = ui.empty("Keine offenen Positionen.")
+    elif not groups:
+        body = ui.empty("Gruppenzuordnung fehlt: data/sic.json entsteht beim nächsten `canslim screen`.")
+    else:
+        mx = max(w for _, w, _ in expo) or 1
+        body = ui.bar_rows([(name, w / mx, "#5DB4FF", ui.pct(w, 1, False), "", "") for name, w, _ in expo], three=True)
+    same = max(expo, key=lambda x: x[2]) if expo else None
+    rows = [("Cash", ui.pct(acct["cash"] / eq * 100, 1, False), ""),
+            ("Größte Einzelposition", f"{biggest[0]} {ui.pct(biggest[1], 1, False)}" if biggest else "—", "")]
+    if same and same[2] >= 2 and same[0] != "ohne Gruppe":
+        rows.append(("Positionen in derselben Gruppe", f"{same[2]} ({same[0]})", "amb"))
+    ui.html_panel("Exposure nach Sektor", "% Equity", body + ui.kv(rows))
 
 
 def _footer(root: str) -> None:
