@@ -256,3 +256,14 @@ def test_leaders_and_exposure_by_group():
     expo = A.exposure_by_group(pos, 10_000.0, groups)
     assert expo[0] == ("Semis", 15.0, 2) and expo[1] == ("ohne Gruppe", 1.0, 1)
     assert A.exposure_by_group([], 10_000.0, groups) == []
+
+
+def test_llm_review_and_cost_helpers():
+    assert A.review_n_factor({"n_new_factor": {"present": True}}) is True
+    assert A.review_n_factor({"n_new_factor": {"present": None}}) is None
+    assert A.review_n_factor({"error": "refusal"}) is None and A.review_n_factor({}) is None
+    usage = [{"date": "2026-10-05", "cost_usd": 0.12, "requests": 6}, {"date": "2026-10-19", "cost_usd": 0.08, "requests": 4},
+             {"date": "2026-09-30", "cost_usd": 5.0, "requests": 9}, {"date": "2026-10-20", "cost_usd": None, "requests": 2}]
+    cost, n = A.llm_cost_month(usage, pd.Timestamp("2026-10-21"))
+    assert cost == pytest.approx(0.20) and n == 12
+    assert A.llm_cost_month([], pd.Timestamp("2026-10-21")) == (None, 0)

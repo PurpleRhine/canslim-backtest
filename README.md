@@ -68,6 +68,15 @@ streamlit run dashboard/app.py # Dashboard
   je Lauf in `data/runs/groups_<datum>.parquet`. Der Backtest nutzt `data/sic.json` – ohne sie gibt es dort keine Käufe.
 - **Mindestpreis $15 für alle Börsen** (Abweichung vom Buch: Nasdaq $15 / NYSE $20; einstellbar über `implementation.universe.min_price_usd`, `null` = Buchwerte). Geprüft wird der damals gehandelte Kurs, nicht der split-bereinigte – sonst fielen spätere Split-Aktien wie NVIDIA im Backtest als „Penny Stocks“ heraus.
 
+## Claude-Review (optional)
+
+Mit `implementation.llm.enabled: true` und `ANTHROPIC_API_KEY` in `.env` prüft Claude nach jedem Screen die Watchlist
+(Tier A/B, Near Pivot/Building, höchstens `max_candidates_per_run`): neues Produkt/Management (N-01), Einmaleffekte (C-04),
+Wettbewerber, Warnzeichen. Grundlage sind Auszüge aus dem letzten 10-Q/10-K (Finanzteil + MD&A) von der SEC. Das Ergebnis
+steht im Screen (`llm_review`) und im Terminal (F4, Spalte AI in F3); es ändert kein Tier. Standard ist die Batch API
+(50 % günstiger, Ergebnis kann einige Zeit dauern – der Screen ist vorher schon gespeichert). Token und Kosten je Lauf
+stehen in `data/llm_usage.jsonl` (Terminal F1/F6). Größenordnung mit Haiku 5.5 und Batch: ~25 Kandidaten × ~16.000 Tokens Input plus Antwort ≈ 2–5 Cent je Lauf.
+
 ## Täglicher Check und Trading-Modus
 
 `canslim daily` läuft nach US-Börsenschluss und verwaltet die Positionen (`trading/manager.py`): Abgleich mit dem Broker,
@@ -106,7 +115,7 @@ usermod -aG systemd-journal canslim && systemctl restart canslim-terminal.servic
 ```
 Dann `http://<Tailscale-IP>:8502`. Das alte Dashboard (`dashboard/app.py`, Port 8501) bleibt, bis das Terminal es ersetzt.
 
-**Leerzustände, die nur der Kern füllen kann:** Trichterstufe „Liquidität“ (wird beim Screen nicht gespeichert), Claude-Review und -Kosten, Base-Beginn/Handle-Details,
+**Leerzustände, die nur der Kern füllen kann:** Trichterstufe „Liquidität“ (wird beim Screen nicht gespeichert), Base-Beginn/Handle-Details,
 Stage-Zählung (M-07), Sektor-ETFs (M-09), Fed-Daten (M-10), Termine der nächsten Quartalszahlen. Im Signalmodus
 hält der Kern keine Positionen und erzeugt deshalb keine Verkaufssignale – geschlossene Trades fürs Journal
 entstehen erst im Paper- oder Live-Modus.
@@ -120,7 +129,7 @@ entstehen erst im Paper- oder Live-Modus.
 - [x] Industriegruppen-Ranking (SIC-Codes), G-02/G-05. Offen: G-03 (Sektoren mit den meisten neuen Hochs).
 - [x] Verkaufsregeln Climax-Run, Railroad Tracks, RS < 70, 200-Tage-Linie dreht. Offen: Kanallinie (SELL-09),
   Gruppen-Wash-over (G-07), Split-Run-up (SELL-07), Stage-Zählung (WEAK-03, 12-Wochen-Grenze für Late-stage-Bases).
-- [ ] Claude-Review: 10-Q-Auszüge für Kandidaten laden und `review_candidates()` in `pipeline/runs.py` anbinden.
+- [x] Claude-Review: 10-Q-Auszüge für Kandidaten laden und `review_candidates()` in `pipeline/runs.py` anbinden.
 - [x] `daily_check`: Positionen vom Broker holen, `evaluate_exit()` anwenden, Stop-Orders setzen.
 - [ ] Performance: Backtest über ~6.000 Aktien beschleunigen (Vorfilter, Caching).
 

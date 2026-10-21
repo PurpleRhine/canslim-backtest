@@ -76,11 +76,11 @@ class EdgarClient:
         f = self.cache_dir / cache_name
         if f.exists() and (time.time() - f.stat().st_mtime) < max_age_h * 3600:
             return json.loads(f.read_text())
-        r = self._fetch(url)
+        r = self.fetch(url)
         f.write_text(r.text)
         return r.json()
 
-    def _fetch(self, url: str) -> requests.Response:
+    def fetch(self, url: str) -> requests.Response:
         wait = self.min_interval_s - (time.time() - self._last)
         if wait > 0:
             time.sleep(wait)
@@ -102,7 +102,7 @@ class EdgarClient:
     def sic(self, cik: int) -> tuple[str | None, str | None]:
         """SIC-Code und Branchenname. Die submissions-Datei (Liste aller Einreichungen) wird dafür nicht
         abgelegt – bei einigen tausend Firmen wären das Gigabytes; die Codes speichert store.save_sic_map."""
-        s = self._fetch(SUBMISSIONS_URL.format(cik=cik)).json()
+        s = self.fetch(SUBMISSIONS_URL.format(cik=cik)).json()
         return s.get("sic") or None, s.get("sicDescription") or None
 
 

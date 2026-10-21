@@ -13,7 +13,7 @@ from canslim.data import BAR_COLUMNS, RAW_COLUMNS
 
 # Spalten mit Listen/Dicts werden als JSON-Text gespeichert (Parquet-kompatibel)
 JSON_COLUMNS = ["must_failed", "must_missing", "should_passed", "should_failed", "warnings",
-                "fund_metrics", "checks"]
+                "fund_metrics", "checks", "llm_review"]
 
 
 def _bars_dir() -> Path:
@@ -111,6 +111,19 @@ def latest_run() -> tuple[pd.DataFrame, dict] | None:
         if c in df:
             df[c] = df[c].map(json.loads)
     return df, meta
+
+
+def append_llm_usage(as_of: date, usage: dict) -> None:
+    """Token und Kosten je Claude-Review (eine JSON-Zeile pro Lauf) für Terminal/Kostenkontrolle."""
+    with open(data_dir() / "llm_usage.jsonl", "a", encoding="utf-8") as f:
+        f.write(json.dumps({"date": as_of.isoformat(), **usage}, default=str) + "\n")
+
+
+def load_llm_usage() -> list[dict]:
+    f = data_dir() / "llm_usage.jsonl"
+    if not f.exists():
+        return []
+    return [json.loads(line) for line in f.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
 # --------------------------------------------------------------------------- Portfolio-Zustand

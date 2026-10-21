@@ -285,7 +285,8 @@ def _footer(root: str) -> None:
     j = D.journal(root)
     if j:
         parts.append(f"Täglicher Check: zuletzt {ui.date_de(pd.Timestamp(j[-1]['date']))}")
-    parts.append("Claude-API: keine Kostendaten (Kern speichert keine)")
+    cost, n = A.llm_cost_month(D.llm_usage_safe(root), pd.Timestamp.now(tz="America/New_York"))
+    parts.append(f"Claude-API Monat: {ui.usd(cost, 2)} · {n} Anfragen" if n else "Claude-API: in diesem Monat nicht genutzt")
     if D.is_demo():
         parts.append("Alle Werte: DEMO-DATEN")
     ui.footer(parts)

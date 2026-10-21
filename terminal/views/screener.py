@@ -89,7 +89,7 @@ def _ranking(run: pd.DataFrame) -> None:
     head = ["SYMBOL", "TIER", "SCORE", "TIMING", "KURS", "PIVOT", "ABST.", "RS", "EPS Q", "UMS. Q", "EPS 3J", "ROE", "BASE",
             "WO.", "TIEFE"]
     for i, (col, key, rid) in enumerate(RULE_COLS):
-        titles[len(head) + i] = f"{rid}: {texts.get(rid, '') or (key or 'Claude-Review (noch nicht gespeichert)')}"
+        titles[len(head) + i] = f"{rid}: {texts.get(rid, '') or (key or 'Claude-Review: N-Faktor erkannt (nur Watchlist)')}"
     head += [c for c, _, _ in RULE_COLS]
     rows = []
     for r in run.itertuples():
@@ -106,7 +106,7 @@ def _ranking(run: pd.DataFrame) -> None:
                  ui.pct(np.mean(growth), 0) if growth else "—", ui.pct(fm.get("roe_pct"), 0, False),
                  (ui.esc(A.base_label(r.base_type) or "—"), "mut"), ui.num(r.base_weeks, 0), ui.pct(r.base_depth_pct, 0, False)]
         for col, key, rid in RULE_COLS:
-            g, c = ui.rule_glyph(ch.get(key) if key else None)
+            g, c = ui.rule_glyph(ch.get(key) if key else A.review_n_factor(getattr(r, "llm_review", None)))
             cells.append((f'<span title="{ui.esc(rid)}">{g}</span>', c))
         rows.append(cells)
     body = ui.table(head, rows, center=set(range(15, 15 + len(RULE_COLS))), titles=titles) if rows else \

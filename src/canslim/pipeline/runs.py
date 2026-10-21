@@ -128,14 +128,58 @@ def full_screen(as_of: date | None = None, demo: bool = False, symbols: list[str
     res = screen_universe(last_day, ind, rs, state, fundamentals, rsl,
                           exchanges, allow_missing_must=True if demo else None, groups=groups)
 
-    # Stufe 6 – Claude nur für Endkandidaten (optional)
-    if P("implementation", "llm", "enabled", default=False) and not res.empty:
-        log.info("Claude-Review: TODO – Dokumente (10-Q-Auszüge) für Top-Kandidaten laden und review_candidates() aufrufen")
-
     store.save_run(last_day.date(), res, market.summary(last_day), groups.table)
     if not rs.loc[:last_day].empty:
         store.save_rs(last_day.date(), rs.loc[:last_day].iloc[-1])
+
+    # Stufe 6 – Claude nur für Endkandidaten (optional). Der Lauf ist schon gespeichert: ein Batch kann
+    # dauern, der tägliche Check soll nicht darauf warten.
+    if not demo and P("implementation", "llm", "enabled", default=False) and not res.empty:
+        reviews = review_final_candidates(res, fundamentals, last_day.date())
+        if reviews:
+            res["llm_review"] = res["symbol"].map(lambda s: reviews.get(s, {}))
+            store.save_run(last_day.date(), res, market.summary(last_day), groups.table)
     return res
+
+
+def review_final_candidates(res: pd.DataFrame, fundamentals, as_of: date) -> dict[str, dict]:
+    """Claude-Review (N-Faktor, Einmaleffekte, Wettbewerber) für die Watchlist: Tier A/B, Near Pivot/Building.
+    Dokumente = Auszüge aus dem letzten 10-Q/10-K (filingDate <= as_of). Tokens/Kosten -> data/llm_usage.jsonl."""
+    from canslim.llm.claude_review import Candidate, review_candidates
+    from canslim.llm.documents import report_excerpt
+
+    if fundamentals is None:
+        log.warning("Claude-Review übersprungen: ohne SEC_USER_AGENT keine Dokumente")
+        return {}
+    cfg = P("implementation", "llm", default={})
+    final = res[res["tier"].isin(["A", "B"]) & res["timing"].isin(["near_pivot", "building"])]
+    final = final.head(cfg.get("max_candidates_per_run", 25))
+    cands, meta = [], {}
+    for row in final.itertuples():
+        cik = fundamentals.cik(row.symbol)
+        try:
+            ex = None if cik is None else report_excerpt(fundamentals.client, cik, as_of.isoformat(),
+                                                         cfg.get("max_document_chars", 60_000))
+        except Exception as e:  # noqa: BLE001 – ein fehlendes Dokument darf den Lauf nicht stoppen
+            log.warning("Claude-Review %s: Dokument nicht geladen (%s)", row.symbol, e)
+            ex = None
+        if ex is None:
+            continue
+        text, rep = ex
+        meta[row.symbol] = {"report": f"{rep['form']} {rep.get('period') or ''}".strip(), "filed": rep["filed"],
+                            "url": rep["url"]}
+        metrics = {**(row.fund_metrics or {}), "tier": row.tier, "rs_rating": row.rs_rating,
+                   "group": getattr(row, "group_name", None), "report": meta[row.symbol]["report"]}
+        cands.append(Candidate(row.symbol, rep.get("company") or row.symbol, text, metrics))
+    if not cands:
+        return {}
+    log.info("Claude-Review: %d Kandidaten", len(cands))
+    results, usage = review_candidates(cands)
+    if usage.get("requests"):
+        store.append_llm_usage(as_of, usage)
+        log.info("Claude-Review: %d Anfragen, %s Input-/%s Output-Tokens, ~$%s", usage["requests"],
+                 usage["input_tokens"], usage["output_tokens"], usage["cost_usd"])
+    return {s: {**r, **meta.get(s, {})} for s, r in results.items()}
 
 
 def make_broker():

@@ -247,7 +247,12 @@ implementation:
     cheap_model: "claude-haiku-5-5"
     strong_model: "claude-sonnet-5-5"
     max_candidates_per_run: 25
-    use_batch_api: true
+    use_batch_api: true                    # 50 % günstiger, Ergebnis kann bis zu einigen Stunden dauern
+    max_document_chars: 60000              # Auszug aus dem letzten 10-Q/10-K (Finanzteil + MD&A) je Kandidat
+    prices_usd_per_mtok:                   # [Input, Output] in USD je 1 Mio. Tokens (Stand 10/2026), nur für die Kostenanzeige
+      claude-haiku-5-5: [0.10, 0.50]
+      claude-sonnet-5-5: [2.00, 10.00]
+      claude-opus-5-5: [4.00, 20.00]
   schedule:
     timezone: "America/New_York"
     daily_run_time: "20:40"                # nach Ende der Nachbörse (Tagesvolumen vollständig)

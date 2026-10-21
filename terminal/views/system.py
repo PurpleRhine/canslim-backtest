@@ -193,7 +193,8 @@ def _quality(root: str) -> None:
 def _config(root: str) -> None:
     g = D.git_info()
     mode = D.trading_mode()
-    rows = [("Claude-API", "keine Kostendaten (Kern speichert keine)", "mut"),
+    cost, n = A.llm_cost_month(D.llm_usage_safe(root), pd.Timestamp.now(tz="America/New_York"))
+    rows = [("Claude-API (Monat)", f"{ui.usd(cost, 2)} · {n} Anfragen" if n else "nicht genutzt", "" if n else "mut"),
             ("params.yaml", f"Commit {g.get('commit') or '—'}", ""),
             ("Letzte Parameteränderung", g.get("params_changed") or "—", ""),
             ("Handelsmodus", mode, "dn" if mode == "live" else "blu"),

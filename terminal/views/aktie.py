@@ -57,7 +57,7 @@ def render() -> None:
         _chart(sym, b, row, trades, qp.get("trade"), acct)
     with right:
         _plan(b, row, acct, state)
-        _claude()
+        _claude(row)
     a, m, c = st.columns([1.8, 1, 1])
     with a:
         _quarters(root, sym, row)
@@ -233,9 +233,35 @@ def _plan(b: pd.DataFrame, row: dict | None, acct, state) -> None:
     ui.html_panel("Kaufplan", "Regeln BUY-02…07, LOSS-01 · nur Anzeige", ui.kv(rows) + note)
 
 
-def _claude() -> None:
-    ui.html_panel("Claude-Review", "", ui.empty("Kein Claude-Review gespeichert: Der Kern legt noch keine "
-                                                "Review-Ergebnisse ab (N-Faktor, Einmaleffekte, Wettbewerber)."))
+def _claude(row: dict | None) -> None:
+    rv = (row or {}).get("llm_review")
+    if not isinstance(rv, dict) or not rv:
+        ui.html_panel("Claude-Review", "", ui.empty(
+            "Kein Claude-Review für diese Aktie. Geprüft werden nur Tier A/B nahe am Pivot, wenn "
+            "`implementation.llm.enabled` an ist und ANTHROPIC_API_KEY gesetzt ist."))
+        return
+    if "error" in rv or "skipped" in rv:
+        ui.html_panel("Claude-Review", rv.get("report", ""), ui.empty(f"Kein Ergebnis: {rv.get('error') or rv.get('skipped')}"))
+        return
+    n, o = rv.get("n_new_factor") or {}, rv.get("one_time_items") or {}
+    yes_no = {True: ("ja", "up"), False: ("nein", "amb"), None: ("unklar", "mut")}
+    n_txt, n_c = yes_no[n.get("present")]
+    o_txt, o_c = {True: ("ja", "amb"), False: ("nein", "up"), None: ("unklar", "mut")}[o.get("present")]
+    rows = [("N-Faktor (N-01)", f"{n_txt}{' · ' + n['type'] if n.get('type') else ''}", n_c),
+            ("Einmaleffekte (C-04)", o_txt, o_c)]
+    if o.get("adjusted_eps_yoy_pct") is not None:
+        rows.append(("EPS bereinigt ggü. Vorjahr", ui.pct(o["adjusted_eps_yoy_pct"], 0), ""))
+    rows.append(("Wettbewerber", ", ".join(rv.get("competitors") or []) or "—", "mut"))
+    body = ui.kv(rows)
+    notes = [rv.get("summary_de") or "", f"Beleg N: {n.get('evidence')}" if n.get("evidence") else "",
+             f"Einmaleffekte: {o.get('description')}" if o.get("present") and o.get("description") else ""]
+    notes += [f"⚠ {f}" for f in rv.get("red_flags") or []]
+    body += "".join(f'<div class="t-note" style="padding:4px 12px;white-space:normal">{ui.esc(t)}</div>' for t in notes if t)
+    src = f"{rv.get('report', '')} · eingereicht {rv.get('filed', '—')}"
+    if rv.get("url"):
+        body += (f'<div class="t-note" style="padding:4px 12px 10px"><a href="{ui.esc(rv["url"])}" target="_blank">'
+                 f'Quelle: {ui.esc(src)}</a> · nur Hinweis, ändert kein Tier</div>')
+    ui.html_panel("Claude-Review", rv.get("report", ""), body)
 
 
 def _quarters(root: str, sym: str, row: dict | None) -> None:

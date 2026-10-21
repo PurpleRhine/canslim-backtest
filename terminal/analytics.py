@@ -787,6 +787,21 @@ def exposure_by_group(positions: list[dict], equity: float, groups: dict[str, st
     return sorted(((k, v[0], int(v[1])) for k, v in agg.items()), key=lambda x: -x[1])
 
 
+def review_n_factor(review) -> bool | None:
+    """Claude-Review: N-Faktor erkannt (True/False) oder None (kein Review, Fehler, keine Aussage)."""
+    if not isinstance(review, dict) or not review or "error" in review or "skipped" in review:
+        return None
+    present = (review.get("n_new_factor") or {}).get("present")
+    return None if present is None else bool(present)
+
+
+def llm_cost_month(usage: list[dict], today: pd.Timestamp) -> tuple[float | None, int]:
+    """Claude-Kosten und Anfragen im laufenden Monat (data/llm_usage.jsonl); Kosten None ohne Preisangabe."""
+    rows = [u for u in usage if str(u.get("date", ""))[:7] == today.strftime("%Y-%m")]
+    costs = [u["cost_usd"] for u in rows if u.get("cost_usd") is not None]
+    return (sum(costs) if costs else None), sum(int(u.get("requests") or 0) for u in rows)
+
+
 def funnel(run: pd.DataFrame, universe_size: int | None) -> list[tuple[str, int | None, str]]:
     """Trichter: (Stufe, Anzahl oder None = nicht gespeichert, Beschreibung)."""
     if run is None or run.empty:
