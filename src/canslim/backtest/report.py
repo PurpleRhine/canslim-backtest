@@ -52,10 +52,12 @@ def perf(equity: pd.Series) -> dict:
     dd = eq / eq.cummax() - 1
     cagr = (eq.iloc[-1] / eq.iloc[0]) ** (1 / years) - 1 if years > 0 else np.nan
     vol = ret.std() * np.sqrt(252)
-    return {"total_pct": (eq.iloc[-1] / eq.iloc[0] - 1) * 100, "cagr_pct": cagr * 100,
-            "max_dd_pct": dd.min() * 100, "max_dd_date": dd.idxmin().date().isoformat(),
-            "vol_pct": vol * 100, "sharpe": ret.mean() / ret.std() * np.sqrt(252) if ret.std() > 0 else np.nan,
-            "calmar": (cagr / abs(dd.min())) if dd.min() < 0 else np.nan}
+    # float(): bei float32-Kursen wären es numpy.float32-Werte, die json nur als Text schreibt
+    return {"total_pct": float((eq.iloc[-1] / eq.iloc[0] - 1) * 100), "cagr_pct": float(cagr * 100),
+            "max_dd_pct": float(dd.min() * 100), "max_dd_date": dd.idxmin().date().isoformat(),
+            "vol_pct": float(vol * 100),
+            "sharpe": float(ret.mean() / ret.std() * np.sqrt(252)) if ret.std() > 0 else np.nan,
+            "calmar": float(cagr / abs(dd.min())) if dd.min() < 0 else np.nan}
 
 
 def _fwd(close: pd.Series | None, d, price: float, k: int) -> float:
@@ -664,4 +666,16 @@ def save_backtest(stem, res, report_md: str, summary: dict, meta: dict) -> None:
     if frames:
         pd.concat(frames, ignore_index=True).to_parquet(p(".screens.parquet"))
     p(".report.md").write_text(report_md, encoding="utf-8")
-    p(".summary.json").write_text(json.dumps({**summary, "meta": meta}, indent=1, default=str), encoding="utf-8")
+    p(".summary.json").write_text(json.dumps({**summary, "meta": meta}, indent=1, default=_json_default),
+                                  encoding="utf-8")
+
+
+def _json_default(x):
+    """numpy-Zahlen als Zahl (float32 ist keine Python-float-Unterklasse), alles andere als Text."""
+    if isinstance(x, np.integer):
+        return int(x)
+    if isinstance(x, np.floating):
+        return float(x)
+    if isinstance(x, np.bool_):
+        return bool(x)
+    return str(x)
