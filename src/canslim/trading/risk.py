@@ -166,14 +166,15 @@ def evaluate_exit(pos: Position, daily: pd.DataFrame, weekly: pd.DataFrame | Non
     in_hold = pos.eight_week_hold_until is not None and d < pos.eight_week_hold_until
 
     # --- Stops
+    tighten = ix.get("tighten_stops_in_weak_market", True)                  # V3
     if pos.stop is None:
-        pos.stop = initial_stop(pos.entry_price, market_state == "correction")
+        pos.stop = initial_stop(pos.entry_price, tighten and market_state == "correction")
     # Erst gegen den Stop prüfen, der HEUTE aktiv war; danach ggf. für morgen anheben.
     if low <= pos.stop:
         return ("LOSS-01_stop" if pos.stop < pos.entry_price else "LOSS-10_breakeven"), warnings
     if max_gain >= el.get("breakeven_rule_trigger_gain_pct", 15):
         pos.stop = max(pos.stop, pos.entry_price)          # LOSS-10 (gilt ab morgen)
-    tight = tight_stop_pct(market_state)
+    tight = tight_stop_pct(market_state) if tighten else None
     if tight is not None:                                   # LOSS-03 (gilt ab morgen)
         pos.stop = max(pos.stop, round(pos.entry_price * (1 - tight / 100), 4))
         if close <= pos.stop:
@@ -181,7 +182,7 @@ def evaluate_exit(pos: Position, daily: pd.DataFrame, weekly: pd.DataFrame | Non
 
     # --- Gewinnmitnahme (PROFIT-01). Hat die 8-Wochen-Regel gegriffen, gilt danach PROFIT-03:
     # kein festes Ziel, sondern Halten bis zu einem technischen Verkaufssignal.
-    if not in_hold and pos.eight_week_hold_until is None:
+    if not in_hold and pos.eight_week_hold_until is None and ix.get("profit_target", True):   # V4
         if gain >= ex.get("standard_take_profit_pct", [20, 25])[0]:
             return "PROFIT-01_target", warnings
 

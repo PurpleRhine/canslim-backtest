@@ -173,6 +173,20 @@ def build_report(res, bars: dict[str, pd.DataFrame], cfg, meta: dict | None = No
         prev_s, prev_b = yr_s.loc[y, "last"], (yr_b.loc[y, "last"] if y in yr_b.index else prev_b)
         rows.append([y, _pct(s_ret), _pct(b_ret), _pct(s_ret - b_ret) if np.isfinite(b_ret) else "–"])
     md.append("\n**Jahre** (erstes Jahr ab Start)\n\n" + _table(["Jahr", "Strategie", "SPY", "Differenz"], rows))
+    # Zwei Hälften: Regeln, die nur in einer Hälfte funktionieren, sind wahrscheinlich überangepasst
+    split = pd.Timestamp("2022-01-01")
+    halves = [("bis 2021", eq.index < split), ("ab 2022", eq.index >= split)]
+    hrows = []
+    for label, m in halves:
+        e, b = eq[m], spy.reindex(eq.index)[m].dropna() if len(spy) else pd.Series(dtype=float)
+        if len(e) < 60:
+            continue
+        pe, pbh = perf(e), perf(b) if len(b) > 1 else {}
+        hrows.append([f"{label} ({e.index[0].date()} – {e.index[-1].date()})", _pct(pe.get("cagr_pct")),
+                      _pct(pbh.get("cagr_pct")), _pct(pe.get("max_dd_pct")), _pct(pbh.get("max_dd_pct"))])
+    if len(hrows) == 2:
+        md.append("\n**Zwei Zeiträume** (Gegenprobe: eine gute Regel hilft in beiden)\n\n" + _table(
+            ["Zeitraum", "Strategie p. a.", "SPY p. a.", "Max. DD Strategie", "Max. DD SPY"], hrows))
 
     cash = getattr(res, "cash", None)
     npos = getattr(res, "positions", None)

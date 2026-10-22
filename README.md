@@ -61,6 +61,19 @@ Bekannte Verzerrung: Alpaca liefert nur heute aktive Aktien (Survivorship Bias).
 `canslim backtest --name ftd125 --set implementation.market.ftd_min_gain_pct=1.25`. `deploy/backtest_varianten.sh`
 rechnet die Vergleichsläufe v2a–v2d nacheinander; das Terminal (F6) zeigt alle Läufe nebeneinander und den Bericht je Lauf.
 
+### Backtests v3 (Schalter V1–V6, Regelwerk §12.1)
+
+Nach der Diagnose von v2c_alles: Watchlist-Aktien direkt kaufen statt auf den Ausbruch mit Volumen zu warten (V1),
+optional auch außerhalb des bestätigten Aufwärtstrends (V2), Stops nicht mehr auf 3–4 % nachziehen (V3), Gewinnziel
+abschaltbar (V4), Cash-Quote in der Korrektur abschaltbar (V5), Kill-Switch hebt sich im Backtest selbst auf (V6).
+Standard in `params.yaml` bleibt das Buch; die Varianten laufen über `--set`:
+
+```bash
+systemd-run --unit canslim-v3 --uid=canslim --working-directory=/opt/canslim-system sh deploy/backtest_v3.sh
+```
+
+Jeder Bericht vergleicht jetzt auch die Zeiträume bis 2021 und ab 2022 (Gegenprobe gegen Überanpassung).
+
 ### Diagnose ohne neuen Lauf: `canslim report <name>`
 
 Rechnet aus einem gespeicherten Backtest (`data/runs/<name>.*` plus `data/bars`) nach, wo Rendite liegen bleibt –

@@ -4,12 +4,15 @@ manage_day() arbeitet die Regeln in fester Reihenfolge ab (F1); alle Orders gehe
 und werden zur nächsten Eröffnung ausgeführt:
     1. Abgleich mit dem Broker: ausgeführte Käufe übernehmen, verschwundene Positionen schließen (Grund
        merken für E2), nicht ausgeführte Kauforders verfallen lassen.
-    2. Kill-Switch (C3): Höchststand des Kontos nachführen; bei −25 % keine Käufe mehr bis `canslim resume`.
+    2. Kill-Switch (C3): Höchststand des Kontos nachführen; bei −25 % keine Käufe mehr bis `canslim resume`
+       (oder automatisch, sobald der Markt nach einer Schwächephase wieder bestätigt ist – V6, Schalter).
     3. Je Position: Verkaufsregeln (evaluate_exit) -> Verkauf; sonst Trimmen über 60 % (B2) und
        Stop-Order setzen/anheben (LOSS-01, LOSS-03, LOSS-10).
-    4. Cash-Quote in der Korrektur (D2): mindestens 25 % Cash, schwächste ungeschützte Positionen zuerst.
-    5. Ab hier nur ohne Kill-Switch und im confirmed_uptrend (BUY-01): Nachkäufe (A3, nicht über 30 %, B3),
-       dann Käufe nach Rangfolge (A4): Tausch-Käufe vom Vortag (E1), Rückkäufe (E2), Breakouts der Watchlist.
+    4. Cash-Quote in der Korrektur (D2, abschaltbar – V5): mindestens 25 % Cash, schwächste ungeschützte zuerst.
+    5. Ab hier nur ohne Kill-Switch und in den erlaubten Marktzuständen (BUY-01: confirmed_uptrend; V2):
+       Nachkäufe (A3, nicht über 30 %, B3), dann Käufe nach Rangfolge (A4): Tausch-Käufe vom Vortag (E1),
+       Rückkäufe (E2), dann je nach implementation.entry.mode Breakouts der Watchlist (Buch) oder die
+       Watchlist-Aktien selbst (V1: Kauf am Tag nach dem Screen, ohne Ausbruch/Volumen).
        Je Gruppe höchstens 2 Positionen (A6), höchstens 5 Positionen (A2), Erstkauf 20 % (A1).
        Fehlt einem Tier-A-Breakout der Platz oder das Geld: Tausch gegen eine Position ohne Bewegung (E1).
 Geld aus Verkäufen zählt erst, wenn es da ist (F1): Käufe nutzen nur das aktuelle Cash minus bereits
@@ -45,6 +48,7 @@ class Portfolio:
     swap_buys: dict[str, dict] = field(default_factory=dict)      # Symbol -> {pivot, date, tier, rs, group} (E1)
     equity_peak: float | None = None                              # C3
     halted: bool = False                                          # C3: Kill-Switch aktiv
+    halt_saw_weak: bool = False                                   # V6: seit dem Kill-Switch war der Markt schwach
 
 
 def _event(events: list[dict], kind: str, symbol: str, **kw) -> None:
@@ -151,7 +155,6 @@ def manage_day(pf: Portfolio, broker: Broker, market_state: str, daily: dict[str
     if equity <= 0:
         _event(events, "no_equity", "-")
         return events
-    confirmed = market_state == "confirmed_uptrend"
     chase = P("canslim_params", "entry", "max_chase_above_pivot_pct", default=5) / 100
 
     def close_of(sym: str) -> float | None:
@@ -167,6 +170,13 @@ def manage_day(pf: Portfolio, broker: Broker, market_state: str, daily: dict[str
         pf.halted = True
         _event(events, "kill_switch", "-", equity=round(equity, 2), peak=round(pf.equity_peak, 2),
                rule="C3", note="keine Käufe mehr, bis `canslim resume`")
+    if pf.halted and P("implementation", "portfolio", "kill_switch_auto_resume", default=False):   # V6
+        if market_state != "confirmed_uptrend":
+            pf.halt_saw_weak = True
+        elif pf.halt_saw_weak:
+            pf.halted, pf.halt_saw_weak, pf.equity_peak = False, False, equity
+            _event(events, "kill_switch_resumed", "-", equity=round(equity, 2), rule="C3",
+                   note="Markt wieder bestätigt – Käufe erlaubt, Höchststand neu ab heute")
 
     # --- 3. Bestehende Positionen: Verkaufsregeln, Trimmen, Stops
     proceeds = 0.0                       # erwarteter Erlös heutiger Verkäufe (nur für die Cash-Quote D2)
@@ -208,7 +218,7 @@ def manage_day(pf: Portfolio, broker: Broker, market_state: str, daily: dict[str
                 pos.stop_sent = pos.stop
 
     # --- 4. Cash-Quote in der Korrektur (D2)
-    if market_state == "correction":
+    if market_state == "correction" and cfg.get("correction_cash_quota", True):
         min_cash = float(P("canslim_params", "portfolio", "cash_on_top_signal_min_pct", default=25))
         projected = cash + proceeds
         cands = []
@@ -230,8 +240,9 @@ def manage_day(pf: Portfolio, broker: Broker, market_state: str, daily: dict[str
             _event(events, "cash_quota_open", "-", cash_pct=round(projected / equity * 100, 1),
                    note="restliche Positionen mit Breakeven-Schutz bleiben", rule="D2")
 
-    # --- 5. Käufe: nur ohne Kill-Switch und im bestätigten Aufwärtstrend (C3, BUY-01)
-    if pf.halted or not confirmed:
+    # --- 5. Käufe: nur ohne Kill-Switch und in den erlaubten Marktzuständen (C3, BUY-01, V2)
+    entry_cfg = P("implementation", "entry", default={})
+    if pf.halted or market_state not in entry_cfg.get("market_states", ["confirmed_uptrend"]):
         if pf.halted and (pf.swap_buys or (watchlist is not None and not watchlist.empty)):
             _event(events, "buys_blocked", "-", rule="C3")
         pf.swap_buys.clear()
@@ -281,7 +292,20 @@ def manage_day(pf: Portfolio, broker: Broker, market_state: str, daily: dict[str
             cands.append({"symbol": sym, "pivot": None, "reason": "reentry", "tier": "-", "rule": "E2",
                           "limit": close * (1 + float(cfg.get("reentry_limit_above_close_pct", 3)) / 100)})
     breakouts = []
-    if watchlist is not None and not watchlist.empty:
+    watch_mode = entry_cfg.get("mode", "breakout") == "watchlist"
+    if watch_mode and watchlist is not None and not watchlist.empty:            # V1: Watchlist direkt kaufen
+        w = watchlist[watchlist["tier"].isin(["A", "B"]) & watchlist["timing"].isin(["near_pivot", "building"])]
+        up = 1 + float(entry_cfg.get("watchlist_limit_above_close_pct", 3)) / 100
+        for row in w.to_dict("records"):
+            sym, close = row["symbol"], close_of(row["symbol"])
+            if close is None or sym in pf.exits:
+                continue      # nach einem Ausstieg erst wieder nach der Sperrfrist (reentry_weeks) oder über E2
+            pivot = row.get("pivot")
+            breakouts.append({"symbol": sym, "pivot": float(pivot) if pd.notna(pivot) else None,
+                              "limit": close * up, "reason": "watchlist", "tier": row["tier"], "rule": "V1",
+                              "key": (row["tier"] != "A", -_num(row.get("rs_rating"), 0),
+                                      _num(row.get("group_rank"), 10_000))})
+    elif watchlist is not None and not watchlist.empty:
         w = watchlist[watchlist["tier"].isin(["A", "B"]) & watchlist["timing"].isin(["near_pivot", "building"])]
         for row in w.to_dict("records"):
             sym, pivot = row["symbol"], row.get("pivot")
