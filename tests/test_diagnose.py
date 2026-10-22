@@ -61,3 +61,9 @@ def test_exit_labels_use_the_rule_prefix():
 
     assert exit_label("LOSS-01_stop_intraday") == "Stop-Loss (Verlustgrenze) (LOSS-01)"
     assert exit_label("unbekannt_x") == "unbekannt_x"
+
+
+def test_html_tolerates_numbers_saved_as_text():
+    from canslim.backtest.diagnose_html import _p
+
+    assert _p("-22.8") == "−22,8 %" and _p(None) == "–" and _p("abc") == "–" and _p(float("nan")) == "–"

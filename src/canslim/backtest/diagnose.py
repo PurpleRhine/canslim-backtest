@@ -129,7 +129,9 @@ def compute_diagnosis(name: str) -> dict:
     data: dict = {"name": name, "big_gain": BIG_GAIN, "gap_days": GAP_DAYS, "min_vol": min_vol, "chase_pct": chase_pct,
                   "rs_min": rs_min, "horizons": list(HORIZONS)}
     eq = curves["equity"].dropna() if "equity" in curves else pd.Series(dtype=float)
-    run = {"strategy": (bt.get("strategy") or {}), "spy": (bt.get("spy") or {}),
+    # ältere summary.json (vor PR #8) enthalten Zahlen als Text -> hier in Zahlen umwandeln
+    num = lambda m: {k: (_f(v) if k != "max_dd_date" else v) for k, v in (m or {}).items()}  # noqa: E731
+    run = {"strategy": num(bt.get("strategy")), "spy": num(bt.get("spy")),
            "invested_avg_pct": _f(bt.get("invested_avg_pct")), "curve": []}
     if len(eq):
         run.update(start=str(eq.index[0].date()), end=str(eq.index[-1].date()))

@@ -51,7 +51,11 @@ svg text{fill:var(--muted);font-size:11px}
 
 
 def _p(x, d: int = 1, sign: bool = True) -> str:
-    if x is None:
+    try:
+        x = float(x)
+    except (TypeError, ValueError):
+        return "–"
+    if x != x:
         return "–"
     return (f"{x:+.{d}f}" if sign else f"{x:.{d}f}").replace(".", ",").replace("-", "−") + " %"
 
