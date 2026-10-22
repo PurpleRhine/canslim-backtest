@@ -247,6 +247,14 @@ implementation:
   entry:
     buy_zone_days: 5                       # E1: kaufen, solange der Breakout höchstens 5 Handelstage her ist und der
                                            # Kurs noch in der Kaufzone (≤ Pivot + 5 %) liegt; 1 = nur am Breakout-Tag
+    mode: breakout                         # V1: breakout = Buch (Pivot-Ausbruch mit Volumen, Kaufzone);
+                                           # watchlist = am Tag nach dem Screen kaufen, solange die Aktie auf der
+                                           # Watchlist steht (Tier A/B, nahe Pivot/Basis im Aufbau) – ohne Ausbruch und
+                                           # Volumen (Diagnose v2c_alles Teil C: +7,7 % statt +5,4 % in 6 M, 100 % statt 34 %)
+    watchlist_limit_above_close_pct: 3     # V1: Limit = letzter Schluss + 3 % (kein Kauf nach großer Kurslücke)
+    market_states: [confirmed_uptrend]     # V2: Marktzustände, in denen neu gekauft und nachgekauft wird (Buch BUY-01:
+                                           # nur bestätigter Aufwärtstrend); alle drei: [confirmed_uptrend,
+                                           # uptrend_under_pressure, correction]
   ranking:
     near_pivot_max_pct: 5.0
     building_base_max_below_pivot_pct: 15.0
@@ -260,6 +268,10 @@ implementation:
     railroad_min_volume_mult: 1.5          # beide Wochenvolumen >= 1,5x Ø 10 Wochen davor ("sehr hoch")
     railroad_max_close_gain_pct: 1.0       # 2. Woche schließt höchstens 1 % über der 1. ("nur leicht im Plus")
     brk04_prior_rise_days: 126             # BRK-04: 200-Tage-Linie stieg die 6 Monate davor ("nach langem Anstieg")
+    tighten_stops_in_weak_market: true     # V3: LOSS-03 (Stop auf 4 %/3 % bei Druck/Korrektur, 3 %-Erststop in der
+                                           # Korrektur). false = immer der normale Stop (LOSS-01, 8 %)
+    profit_target: true                    # V4: PROFIT-01 (+20 % Gewinnziel). false = Gewinner laufen lassen bis
+                                           # Breakeven-Stop, 10-Wochen-Linie oder Climax-Signal
   portfolio:                               # Fondsregeln (Regelwerk §12.1 „Portfolio“); Prozent = Anteil am Gesamtkapital (Equity)
     first_buy_pct: 20                      # A1: Erstkauf 20 % beim Breakout
     min_buy_pct: 7                         # A1: weniger freies Geld als 7 % -> kein Kauf (keine Mini-Positionen)
@@ -274,6 +286,9 @@ implementation:
     reentry_weeks: 4                       # E2: Rückkauf nach Stop nur innerhalb von 4 Wochen ...
     reentry_min_volume_pct: 0              # ... beim Schluss über der 50-Tage-Linie (≈ 10-Wochen-Linie) mit Volumen über Ø
     reentry_limit_above_close_pct: 3       # Limit für den Rückkauf: höchstens 3 % über dem Signal-Schluss
+    correction_cash_quota: true            # V5: D2 an/aus (mind. 25 % Cash in der Korrektur)
+    kill_switch_auto_resume: false         # V6: C3 hebt sich selbst auf, sobald der Markt nach einer Schwächephase
+                                           # wieder im bestätigten Aufwärtstrend ist (sonst nur `canslim resume`)
   llm:
     enabled: false                         # erst einschalten, wenn API-Key gesetzt
     cheap_model: "claude-haiku-5-5"
