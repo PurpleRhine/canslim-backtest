@@ -61,6 +61,19 @@ Bekannte Verzerrung: Alpaca liefert nur heute aktive Aktien (Survivorship Bias).
 `canslim backtest --name ftd125 --set implementation.market.ftd_min_gain_pct=1.25`. `deploy/backtest_varianten.sh`
 rechnet die Vergleichsläufe v2a–v2d nacheinander; das Terminal (F6) zeigt alle Läufe nebeneinander und den Bericht je Lauf.
 
+### Diagnose ohne neuen Lauf: `canslim report <name>`
+
+Rechnet aus einem gespeicherten Backtest (`data/runs/<name>.*` plus `data/bars`) nach, wo Rendite liegen bleibt –
+ohne Regeln zu ändern: **A** Watchlist ohne Verkaufsregeln 3/6/12 Monate gehalten vs. alle RS ≥ 80 und SPY (nach Jahr
+und Marktzustand), **B** Kurs in den 6 Monaten nach jedem Verkauf je Regel, **C** Einstiegs-Varianten (sofort, erster
+Schluss über Pivot, Pivot-Kreuzung ohne Volumen, Buchregel), **D** wie die großen Gewinner über das Pivot liefen.
+Ergebnis: `data/runs/<name>.diagnose.md/.json`, im Terminal F6 unter „Diagnose anzeigen“. Achtung Survivorship Bias:
+„einfach halten“ wirkt zu gut, weil Pleiten in den Kursdaten fehlen.
+
+```bash
+sudo -u canslim /opt/canslim-system/.venv/bin/canslim report v2c_alles
+```
+
 ## Betrieb auf Hetzner
 
 `deploy/setup_hetzner.sh` richtet einen frischen Ubuntu-Server ein (Firewall, Tailscale, venv, systemd-Timer):

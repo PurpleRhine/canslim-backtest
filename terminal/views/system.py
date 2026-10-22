@@ -81,6 +81,11 @@ def _report(bt) -> None:
             return
         with st.expander("Bericht anzeigen (Ergebnis, Regeln, Schwellen, verpasste Gewinner, Auffälligkeiten)"):
             st.markdown(bt["report"])
+        if bt.get("diagnose"):
+            with st.expander("Diagnose anzeigen (Watchlist halten, Kurs nach Verkauf, Einstiegs-Varianten, Gewinner)"):
+                st.markdown(bt["diagnose"])
+        else:
+            st.caption(f"Diagnose fehlt – auf dem Server: canslim report {bt['stem']}")
 
 
 def _curves(bt, acct, spy) -> None:
