@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 
+import numpy as np
 import pandas as pd
 
 from canslim.data.edgar import EdgarClient, annual_series, facts_to_frame, instant_series, quarterly_series
@@ -19,6 +20,8 @@ class EdgarFundamentals:
         self.client = client
         self._ciks = client.ticker_map()
         self._frames: dict[str, pd.DataFrame | None] = {}
+        self._filed: dict[str, np.ndarray] = {}                      # Symbol -> sortierte Einreichungstage
+        self._cache: dict[tuple[str, int], FundamentalResult | None] = {}
 
     def has_symbol(self, symbol: str) -> bool:
         """Firma reicht Berichte bei der SEC ein (ETFs und die meisten Fonds tun das nicht)."""
@@ -44,8 +47,16 @@ class EdgarFundamentals:
         f = self.frame(symbol)
         if f is None or f.empty:
             return None
+        # Das Ergebnis hängt nur von den bis as_of eingereichten Werten ab (point-in-time). Solange keine
+        # neue Einreichung dazukommt, ist es identisch -> im Backtest einmal je Quartal statt je Screen rechnen.
+        filed, cache = self.__dict__.setdefault("_filed", {}), self.__dict__.setdefault("_cache", {})
         try:
-            return self._evaluate(symbol, f, as_of)
+            if symbol not in filed:
+                filed[symbol] = np.sort(f["filed"].unique())
+            key = (symbol, int(np.searchsorted(filed[symbol], np.datetime64(pd.Timestamp(as_of)), side="right")))
+            if key not in cache:
+                cache[key] = self._evaluate(symbol, f, as_of)
+            return cache[key]
         except Exception:  # noqa: BLE001 – ungewöhnliche XBRL-Daten einer Firma dürfen den Lauf nicht stoppen
             log.warning("EDGAR-Auswertung %s fehlgeschlagen -> C/A fehlen", symbol, exc_info=True)
             return None
@@ -55,10 +66,16 @@ class EdgarFundamentals:
         rev_q = quarterly_series(f, "revenue", as_of)["value"]
         eps_y = annual_series(f, "eps_diluted", as_of)["value"]
         ni_q = quarterly_series(f, "net_income", as_of)["value"]
+        pt_q = quarterly_series(f, "pretax_income", as_of)["value"]
         eq = instant_series(f, "equity", as_of)["value"]
         ni_ttm = float(ni_q.iloc[-4:].sum()) if len(ni_q) >= 4 else None
         equity = float(eq.iloc[-1]) if len(eq) else None
-        res = evaluate_fundamentals(eps_q, rev_q, eps_y, ni_ttm, equity)
+        # TTM-Vorsteuermarge nur, wenn Vorsteuergewinn und Umsatz dieselben 4 Quartale abdecken
+        common = pt_q.index.intersection(rev_q.index).sort_values()[-4:]
+        pretax_ttm = float(pt_q.loc[common].sum()) if len(common) == 4 else None
+        revenue_ttm = float(rev_q.loc[common].sum()) if len(common) == 4 else None
+        res = evaluate_fundamentals(eps_q, rev_q, eps_y, ni_ttm, equity,
+                                    pretax_ttm=pretax_ttm, revenue_ttm=revenue_ttm)
         if len(eps_q):
             res.metrics["last_quarter_end"] = eps_q.index[-1].date().isoformat()
         return res

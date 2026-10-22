@@ -16,6 +16,7 @@ Bekannte Tücken (siehe Regelwerk §12):
 
 from __future__ import annotations
 
+import gzip
 import json
 import time
 from dataclasses import dataclass
@@ -45,6 +46,10 @@ TAG_CANDIDATES: dict[str, list[tuple[str, str, str]]] = {
         ("us-gaap", "RevenueFromContractWithCustomerIncludingAssessedTax", "USD"),
     ],
     "net_income": [("us-gaap", "NetIncomeLoss", "USD")],
+    "pretax_income": [   # Vorsteuergewinn (Ausnahme zu A-05: starke Vorsteuermarge)
+        ("us-gaap", "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest", "USD"),
+        ("us-gaap", "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments", "USD"),
+    ],
     "equity": [
         ("us-gaap", "StockholdersEquity", "USD"),
         ("us-gaap", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest", "USD"),
@@ -54,7 +59,7 @@ TAG_CANDIDATES: dict[str, list[tuple[str, str, str]]] = {
     "operating_cash_flow": [("us-gaap", "NetCashProvidedByUsedInOperatingActivities", "USD")],
 }
 
-FLOW_METRICS = {"eps_diluted", "revenue", "net_income", "operating_cash_flow"}  # Zeitraumgrößen
+FLOW_METRICS = {"eps_diluted", "revenue", "net_income", "operating_cash_flow", "pretax_income"}  # Zeitraumgrößen
 QUARTER_DAYS = (70, 105)
 YEAR_DAYS = (340, 380)
 
@@ -74,10 +79,14 @@ class EdgarClient:
 
     def _get_json(self, url: str, cache_name: str, max_age_h: float = 24.0) -> dict:
         f = self.cache_dir / cache_name
+        packed = cache_name.endswith(".gz")          # companyfacts: gzip spart ~90 % Platz (Tausende Dateien)
         if f.exists() and (time.time() - f.stat().st_mtime) < max_age_h * 3600:
-            return json.loads(f.read_text())
+            return json.loads(gzip.decompress(f.read_bytes()) if packed else f.read_text())
         r = self.fetch(url)
-        f.write_text(r.text)
+        if packed:
+            f.write_bytes(gzip.compress(r.content))
+        else:
+            f.write_text(r.text)
         return r.json()
 
     def fetch(self, url: str) -> requests.Response:
@@ -94,7 +103,7 @@ class EdgarClient:
         return {v["ticker"].upper(): int(v["cik_str"]) for v in raw.values()}
 
     def company_facts(self, cik: int) -> dict:
-        return self._get_json(FACTS_URL.format(cik=cik), f"facts_{cik}.json")
+        return self._get_json(FACTS_URL.format(cik=cik), f"facts_{cik}.json.gz")
 
     def submissions(self, cik: int) -> dict:
         return self._get_json(SUBMISSIONS_URL.format(cik=cik), f"sub_{cik}.json", max_age_h=24 * 7)
@@ -129,6 +138,10 @@ def facts_to_frame(facts: dict) -> pd.DataFrame:
         df[c] = pd.to_datetime(df[c], format="%Y-%m-%d")
     df["value"] = df["value"].astype(float)
     df["days"] = (df["end"] - df["start"]).dt.days
+    # Textspalten als Kategorien: im Backtest liegen Tausende dieser Tabellen gleichzeitig im Speicher
+    for c in ("metric", "tag", "form", "fp"):
+        df[c] = df[c].astype("category")
+    df["prio"] = df["prio"].astype("int8")
     return df[["metric", "tag", "prio", "start", "end", "days", "value", "filed", "form", "fy", "fp"]]
 
 

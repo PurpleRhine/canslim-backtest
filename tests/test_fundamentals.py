@@ -91,3 +91,16 @@ def test_facts_to_frame_parses_periods_forms_and_instants():
     assert pd.isna(eq["start"].iloc[0]) and pd.isna(eq["days"].iloc[0])
     assert eq["filed"].iloc[0] == pd.Timestamp("2025-05-01")
     assert facts_to_frame({"facts": {}}).empty
+
+
+def test_fundamentals_are_cached_until_a_new_filing_arrives(monkeypatch):
+    from canslim.pipeline.fundamentals_source import EdgarFundamentals
+
+    src = EdgarFundamentals.__new__(EdgarFundamentals)
+    src._frames = {"X": pd.DataFrame({"filed": pd.to_datetime(["2025-02-01", "2025-05-01", "2025-08-01"])})}
+    calls = []
+    monkeypatch.setattr(src, "_evaluate", lambda sym, f, as_of: calls.append(as_of) or len(calls))
+    a = src("X", pd.Timestamp("2025-05-10"))
+    b = src("X", pd.Timestamp("2025-07-31"))          # keine neue Einreichung -> gleiches Ergebnis aus dem Cache
+    c = src("X", pd.Timestamp("2025-08-01"))          # neue Einreichung am Stichtag -> neu rechnen
+    assert a == b == 1 and c == 2 and len(calls) == 2

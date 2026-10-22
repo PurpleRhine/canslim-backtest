@@ -12,6 +12,7 @@ Erlaubte Importe aus canslim (SPEC §1.4 und die dort dokumentierten Ausnahmen):
 
 from __future__ import annotations
 
+import gzip
 import json
 import logging
 import os
@@ -105,7 +106,8 @@ def previous_run(root_dir: str) -> tuple[pd.Timestamp, pd.DataFrame] | None:
 # --------------------------------------------------------------------------- Backtests
 def backtest_stems(root_dir: str) -> list[str]:
     d = Path(root_dir) / "runs"
-    return sorted({f.name.split(".")[0] for f in d.glob("backtest_*.trades.parquet")}) if d.exists() else []
+    # jeder Lauf mit Trades-Datei, egal wie er heißt (canslim backtest --name …)
+    return sorted({f.name[: -len(".trades.parquet")] for f in d.glob("*.trades.parquet")}) if d.exists() else []
 
 
 @st.cache_data(ttl=TTL, show_spinner=False)
@@ -116,7 +118,24 @@ def load_backtest(root_dir: str, stem: str) -> dict:
     out["equity"] = pd.read_parquet(eq_f).iloc[:, 0] if eq_f.exists() else pd.Series(dtype=float)
     out["trades"] = pd.read_parquet(tr_f) if tr_f.exists() else pd.DataFrame()
     out["stats"] = json.loads(st_f.read_text()) if st_f.exists() else {}
+    rep = d / f"{stem}.report.md"                     # Diagnose-Bericht (canslim backtest)
+    out["report"] = rep.read_text(encoding="utf-8") if rep.exists() else None
     return out
+
+
+def backtest_summary(root_dir: str, stem: str) -> dict:
+    """Kennzahlen eines Backtests aus <stem>.summary.json (canslim backtest), leer bei älteren Läufen."""
+    f = Path(root_dir) / "runs" / f"{stem}.summary.json"
+    try:
+        return json.loads(f.read_text()) if f.exists() else {}
+    except ValueError:
+        return {}
+
+
+def backtests_by_age(root_dir: str) -> list[str]:
+    """Backtest-Namen, neuester zuerst."""
+    d = Path(root_dir) / "runs"
+    return sorted(backtest_stems(root_dir), key=lambda s: -(d / f"{s}.trades.parquet").stat().st_mtime)
 
 
 def latest_backtest(root_dir: str) -> dict | None:
@@ -257,10 +276,34 @@ def index_bars(root_dir: str, kind: str = "screen") -> dict[str, pd.DataFrame]:
     return bars_many(root_dir, INDEXES, kind)
 
 
+def _saved_market_indexes(root_dir: str, kind: str) -> dict[str, pd.DataFrame]:
+    if kind != "screen" or is_demo():
+        return {}
+    try:
+        return store.load_market_indexes()
+    except (OSError, ValueError):
+        return {}
+
+
+@st.cache_data(ttl=TTL, show_spinner=False)
+def direction_bars(root_dir: str, kind: str = "screen") -> dict[str, pd.DataFrame]:
+    """Indizes der Marktrichtung (M2: implementation.market.direction_indexes), live mit dem Börsenvolumen
+    (NYSE/Nasdaq), das der letzte Screen gespeichert hat (M1) – derselbe Marktzustand wie im Kern."""
+    names = params().get("implementation", {}).get("market", {}).get("direction_indexes", INDEXES)
+    saved = _saved_market_indexes(root_dir, kind)
+    src = saved or index_bars(root_dir, kind)
+    return {s: src[s] for s in names if s in src}
+
+
+def volume_source(root_dir: str, kind: str = "screen") -> str:
+    return ("Börsenvolumen NYSE / Nasdaq (letzter Screen)" if _saved_market_indexes(root_dir, kind)
+            else "ETF-Volumen (kein Screen mit Börsenvolumen)")
+
+
 @st.cache_data(ttl=TTL, show_spinner=False)
 def market(root_dir: str, kind: str = "screen"):
-    """Marktzustand-Historie (compute_market_timeline auf SPY/QQQ/DIA)."""
-    idx = index_bars(root_dir, kind)
+    """Marktzustand-Historie (compute_market_timeline auf den Indizes der Marktrichtung, siehe direction_bars)."""
+    idx = direction_bars(root_dir, kind)
     if not idx:
         return None
     return compute_market_timeline(idx)
@@ -337,12 +380,13 @@ def open_stops(orders: list[dict] | None) -> dict[str, float]:
 
 # --------------------------------------------------------------------------- Trades (Journal)
 @st.cache_data(ttl=TTL, show_spinner=False)
-def trades(root_dir: str, source: str) -> pd.DataFrame:
-    """source: live | paper | backtest | signal -> angereicherte Trade-Tabelle (analytics.enrich_trades)."""
+def trades(root_dir: str, source: str, stem: str | None = None) -> pd.DataFrame:
+    """source: live | paper | backtest | signal -> angereicherte Trade-Tabelle (analytics.enrich_trades).
+    stem: bestimmter Backtest (sonst der neueste)."""
     P = params()
     kind = "screen"
     if source == "backtest":
-        bt = latest_backtest(root_dir)
+        bt = load_backtest(root_dir, stem) if stem else latest_backtest(root_dir)
         t = A.round_trips_from_backtest(bt["trades"]) if bt else A.round_trips_from_backtest(None)
         kind = "backtest"
     elif source == "signal":
@@ -433,18 +477,24 @@ def company(root_dir: str, symbol: str) -> dict:
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def fundamentals_history(root_dir: str, symbol: str) -> dict | None:
-    """Quartalswachstum EPS/Umsatz (8 Quartale) und Jahres-EPS aus data/edgar/facts_<CIK>.json.
+    """Quartalswachstum EPS/Umsatz (8 Quartale) und Jahres-EPS aus data/edgar/facts_<CIK>.json(.gz).
     Nur lesend; nutzt die reinen Funktionen des Kerns (SPEC §1.4, dokumentierte Ausnahme)."""
     from canslim.data.edgar import annual_series, facts_to_frame, quarterly_series
     from canslim.screen.fundamentals import yoy_growth
 
     cik = company(root_dir, symbol).get("cik")
-    f = Path(root_dir) / "edgar" / f"facts_{cik}.json" if cik else None
-    if f is None or not f.exists():
+    if not cik:
         return None
-    try:
-        frame = facts_to_frame(json.loads(f.read_text()))
-    except ValueError:
+    gz, plain = Path(root_dir) / "edgar" / f"facts_{cik}.json.gz", Path(root_dir) / "edgar" / f"facts_{cik}.json"
+    try:                                     # der Kern legt die Dateien gzip-komprimiert ab (ältere: unkomprimiert)
+        if gz.exists():
+            raw = gzip.decompress(gz.read_bytes())
+        elif plain.exists():
+            raw = plain.read_text()
+        else:
+            return None
+        frame = facts_to_frame(json.loads(raw))
+    except (ValueError, OSError):
         return None
     if frame.empty:
         return None

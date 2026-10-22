@@ -23,6 +23,10 @@ def demo_dir(tmp_path_factory):
     d = tmp_path_factory.mktemp("demo")
     mp = pytest.MonkeyPatch()
     mp.setenv("CANSLIM_DATA_DIR", str(d))
+    from canslim.config import P
+
+    # Nur für die Anzeige-Tests: Mit den Zufallsdaten entstehen Trades erst mit dem Dow in der Marktrichtung
+    mp.setitem(P("implementation", "market"), "direction_indexes", ["SPY", "QQQ", "DIA"])
     from canslim.backtest.engine import BacktestConfig, run_backtest
     from canslim.data.prices import SyntheticPriceProvider
     from canslim.pipeline.runs import full_screen

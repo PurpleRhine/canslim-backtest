@@ -20,7 +20,11 @@ MONTHS = ["JAN", "FEB", "MÄR", "APR", "MAI", "JUN", "JUL", "AUG", "SEP", "OKT",
 def render() -> None:
     common.page_top("system")
     root = D.root()
-    bt = D.latest_backtest(root)
+    stems = D.backtests_by_age(root)
+    stem = None
+    if len(stems) > 1:                       # mehrere Läufe (z. B. Varianten v2a/v2b/v2c): auswählen
+        stem = st.selectbox("BACKTEST", stems, index=0, key="sys_bt")
+    bt = D.load_backtest(root, stem) if stem else D.latest_backtest(root)
     acct = None if D.is_demo() else common.account(root)
     kind = "backtest" if D.is_demo() else "screen"
     spy = D.index_bars(root, kind).get("SPY")
@@ -31,6 +35,8 @@ def render() -> None:
     with right:
         _stats(root, bt, acct, spy, tl)
     _heatmap(bt, tl)
+    _compare(root, stems)
+    _report(bt)
     a, b, c = st.columns([1.4, 1, 1])
     with a:
         _runs(root)
@@ -38,6 +44,36 @@ def render() -> None:
         _quality(root)
     with c:
         _config(root)
+
+
+def _compare(root: str, stems: list[str]) -> None:
+    """Vergleich aller Backtest-Läufe (Varianten mit --set): Kennzahlen aus <name>.summary.json."""
+    rows = []
+    for s in stems:
+        sm = D.backtest_summary(root, s)
+        if not sm:
+            continue
+        st_, spy, tr, meta = sm.get("strategy", {}), sm.get("spy", {}), sm.get("trades", {}) or {}, sm.get("meta", {})
+        changes = ", ".join(o.split(".")[-1] for o in meta.get("overrides", [])) or "–"
+        rows.append([(ui.esc(s), ""), (f"{meta.get('start', '–')} – {meta.get('end', '–')}", "mut"),
+                     (ui.pct(st_.get("cagr_pct")), ui.cls(st_.get("cagr_pct"))), ui.pct(spy.get("cagr_pct")),
+                     (ui.pct(st_.get("max_dd_pct")), "dn"), ui.num(tr.get("n"), 0), ui.pct(tr.get("hit_pct"), 0, False),
+                     ui.num(tr.get("win_loss_ratio"), 1), ui.pct(sm.get("invested_avg_pct"), 0, False),
+                     (ui.esc(str(meta.get("screen_days", "–"))), "mut"), (ui.esc(changes), "mut")])
+    if not rows:
+        return
+    ui.html_panel("Backtest-Vergleich", "alle Läufe mit Bericht", ui.table(
+        ["LAUF", "ZEITRAUM", "CAGR", "SPY", "MAX DD", "TRADES", "TREFFER", "G/V", "Ø INVESTIERT", "SCREENS", "ÄNDERUNGEN"],
+        rows, left={0, 1, 9, 10}))
+
+
+def _report(bt) -> None:
+    with ui.panel("report", "Backtest-Bericht", bt["stem"] if bt else ""):
+        if not bt or not bt.get("report"):
+            st.html(ui.empty("Kein Bericht zu diesem Backtest (entsteht mit `canslim backtest`)."))
+            return
+        with st.expander("Bericht anzeigen (Ergebnis, Regeln, Schwellen, verpasste Gewinner, Auffälligkeiten)"):
+            st.markdown(bt["report"])
 
 
 def _curves(bt, acct, spy) -> None:
@@ -76,7 +112,7 @@ def _stats(root, bt, acct, spy, tl) -> None:
     sb = A.perf_stats(e)
     sl = A.perf_stats(acct["equity_series"]) if acct and len(acct["equity_series"]) > 1 else {}
     ss = A.perf_stats(spy["close"].loc[e.index[0]:e.index[-1]]) if spy is not None else {}
-    tb = A.journal_kpis(D.trades(root, "backtest"))
+    tb = A.journal_kpis(D.trades(root, "backtest", bt["stem"]))
     tlive = A.journal_kpis(D.trades(root, acct["trade_source"])) if acct else {"n": 0}
     years = max((e.index[-1] - e.index[0]).days / 365.25, 1e-9)
     corr_share = (tl.states.loc[e.index[0]:e.index[-1]] == "correction").mean() * 100 if tl is not None else np.nan
@@ -181,7 +217,7 @@ def _quality(root: str) -> None:
         rows.append(("Q-EPS vorhanden (im Screen)", f"{has_eps} / {len(df)}", "up" if has_eps == len(df) else "amb"))
         edgar = Path(root) / "edgar"
         if edgar.exists():
-            n_facts = len(list(edgar.glob("facts_*.json")))
+            n_facts = len(list(edgar.glob("facts_*.json*")))
             rows.append(("SEC-Dateien im Zwischenspeicher", ui.num(n_facts, 0), ""))
         ends = [m.get("last_quarter_end") for m in fm if m.get("last_quarter_end")]
         rows.append(("Älteste Fundamentaldaten", min(ends) if ends else "—", ""))

@@ -6,6 +6,7 @@
     canslim backtest [--demo] --start 2020-01-01 --end 2024-12-31
     canslim check-bars [--symbols SPY,QQQ,AAPL] [--days 5]   (Alpaca-Tageskerzen vs. Minutenbalken)
     canslim resume                                           (Kill-Switch C3 aufheben, Höchststand neu ab heute)
+    canslim history --start 2016-01-01                       (Kurshistorie für den Backtest laden)
 """
 
 from __future__ import annotations
@@ -31,6 +32,8 @@ def main(argv: list[str] | None = None) -> None:
     cb.add_argument("--symbols", default="SPY,QQQ,DIA,AAPL,NVDA")
     cb.add_argument("--days", type=int, default=5)
     sub.add_parser("resume", help="Kill-Switch (C3) aufheben; der Höchststand wird beim nächsten Lauf neu gesetzt")
+    hi = sub.add_parser("history", help="Kurshistorie für den Backtest laden (Alpaca, ab --start)")
+    hi.add_argument("--start", default="2016-01-01")
     for name in ("screen", "daily", "market", "backtest"):
         p = sub.add_parser(name)
         p.add_argument("--demo", action="store_true", help="synthetische Daten, keine Keys nötig")
@@ -38,8 +41,13 @@ def main(argv: list[str] | None = None) -> None:
         if name == "screen":
             p.add_argument("--symbols", default=None)
         if name == "backtest":
-            p.add_argument("--start", default=None)
+            p.add_argument("--start", default=None, help="Standard: erster Tag mit 300 Handelstagen Vorlauf")
             p.add_argument("--end", default=None)
+            p.add_argument("--screen-days", default=None,
+                           help="Wochentage der Screens, z. B. mon,thu (Standard: schedule.full_screen_days)")
+            p.add_argument("--name", default=None, help="Dateiname unter data/runs/ (Standard backtest_<start>_<ende>)")
+            p.add_argument("--set", action="append", default=[], metavar="PFAD=WERT",
+                           help="Parameter nur für diesen Lauf, z. B. implementation.market.ftd_min_gain_pct=1.25")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
@@ -61,11 +69,23 @@ def main(argv: list[str] | None = None) -> None:
         from canslim.market.direction import compute_market_timeline
         from canslim.pipeline.runs import make_price_provider
 
-        prov = make_price_provider(args.demo)
-        end = _date(args.date) or market_today()
-        bars = prov.get_bars(["SPY", "QQQ", "DIA"], end - pd.Timedelta(days=400), end)
-        tl = compute_market_timeline({k: v for k, v in bars.items() if k in ("SPY", "QQQ", "DIA")})
+        from canslim.data import store
+        from canslim.market.direction import direction_indexes
+
+        saved = {} if args.demo else store.load_market_indexes()   # Börsenvolumen aus dem letzten Screen (M1)
+        if saved:
+            tl = compute_market_timeline(saved)
+        else:
+            prov = make_price_provider(args.demo)
+            end = _date(args.date) or market_today()
+            tl = compute_market_timeline(direction_indexes(
+                prov.get_bars(["SPY", "QQQ", "DIA"], end - pd.Timedelta(days=400), end)))
         print(json.dumps(tl.summary(), indent=2, default=str))
+
+    elif args.cmd == "history":
+        from canslim.pipeline.runs import load_history
+
+        print(json.dumps(load_history(date.fromisoformat(args.start)), indent=2))
 
     elif args.cmd == "resume":
         from canslim.data import store
@@ -90,45 +110,14 @@ def main(argv: list[str] | None = None) -> None:
             print(df.to_string(index=False) if not df.empty else "keine Daten")
 
     elif args.cmd == "backtest":
-        from canslim.backtest.engine import BacktestConfig, run_backtest
-        from canslim.data import store
-        from canslim.data.prices import SyntheticPriceProvider
+        from canslim.pipeline.runs import run_backtest_with_report
 
-        if args.demo:
-            bars = SyntheticPriceProvider(n_symbols=60, days=900).get_bars()
-        else:
-            bars = store.load_all_bars()
-            if not bars:
-                raise SystemExit("Keine lokalen Kursdaten. Erst 'canslim screen' laufen lassen oder Daten laden.")
-        any_idx = next(iter(bars.values())).index
-        start = pd.Timestamp(args.start) if args.start else any_idx[300]
-        end = pd.Timestamp(args.end) if args.end else any_idx[-1]
-        fund = None
-        if not args.demo:
-            from canslim.pipeline.runs import make_fundamentals
-
-            fund = make_fundamentals()
-        cfg = BacktestConfig(start=start, end=end, allow_missing_must=args.demo)
-        if args.demo:
-            from canslim.pipeline.runs import demo_sic_map
-
-            sic_map = demo_sic_map(list(bars))
-        else:
-            from canslim.pipeline.runs import load_sic_map
-
-            # alle Symbole der Kursablage: auch Aktien, die nur früher im Universum waren, brauchen ihre Gruppe
-            sic_map = load_sic_map(sorted(bars), fund)
-            if not sic_map:
-                logging.warning("Keine SIC-Codes (data/sic.json) – erst 'canslim screen' laufen lassen. "
-                                "Ohne Gruppen fehlt G-05 (MUST): höchstens Tier C, also keine Käufe.")
-        res = run_backtest(bars, cfg, fund, exchanges=None if args.demo else store.load_exchanges(),
-                           sic_map=sic_map)
-        out = store.runs_dir() / f"backtest_{start.date()}_{end.date()}"
-        res.equity.to_frame().to_parquet(out.with_suffix(".equity.parquet"))
-        res.trades.to_parquet(out.with_suffix(".trades.parquet"))
-        out.with_suffix(".stats.json").write_text(json.dumps(res.stats(), indent=2))
-        print(json.dumps(res.stats(), indent=2))
-
+        out = run_backtest_with_report(args.start, args.end, demo=args.demo, screen_days=args.screen_days,
+                                       name=args.name, overrides=args.set)
+        print(json.dumps(out["stats"], indent=2, default=float))
+        print(f"\nBericht: {out['report']}")
+        for f in out["flags"]:
+            print(" -", f)
 
 if __name__ == "__main__":
     main()

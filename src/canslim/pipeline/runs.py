@@ -16,7 +16,7 @@ from canslim.config import P, load_secrets, market_today
 from canslim.data import store
 from canslim.data.prices import AlpacaPriceProvider, PriceProvider, SyntheticPriceProvider
 from canslim.data.sync import sync_bars
-from canslim.market.direction import compute_market_timeline
+from canslim.market.direction import compute_market_timeline, direction_indexes
 from canslim.screen.groups import group_table
 from canslim.screen.screener import screen_universe
 from canslim.screen.technicals import add_indicators, rs_line, rs_ratings
@@ -97,6 +97,82 @@ def _load_prices(provider: PriceProvider, as_of: date, symbols: list[str] | None
     return sync_bars(provider, sorted(set(syms) | set(idx)), start, as_of)
 
 
+def load_history(start: date, end: date | None = None, batch: int = 300) -> dict:
+    """Kurshistorie für den Backtest in die lokale Ablage laden (Alpaca, ab `start`; Basic-Plan ab 2016).
+    Universum wie beim Screen: aktive US-Aktien mit SEC-Berichten plus die Index-ETFs. Läuft in Paketen,
+    damit nie alle Kurse gleichzeitig im Speicher liegen; ein Abbruch kann einfach neu gestartet werden
+    (bereits geladene Aktien werden dann nur noch ergänzt)."""
+    end = end or market_today()
+    provider = make_price_provider(False)
+    fundamentals = make_fundamentals()
+    syms = provider.list_symbols()
+    store.save_exchanges(provider.exchanges())
+    if fundamentals is not None:
+        syms = [s for s in syms if fundamentals.has_symbol(s)]
+    idx = P("implementation", "market", "index_symbols", default=["SPY", "QQQ", "DIA"])
+    todo = sorted(set(idx)) + [s for s in syms if s not in idx]
+    log.info("Historie ab %s für %d Symbole laden (Pakete à %d)", start, len(todo), batch)
+    first: dict[str, str] = {}
+    for i in range(0, len(todo), batch):
+        part = sync_bars(provider, todo[i:i + batch], start, end)
+        first.update({s: b.index[0].date().isoformat() for s, b in part.items() if len(b)})
+        log.info("Historie: %d/%d Symbole", min(i + batch, len(todo)), len(todo))
+    years = pd.Series([int(v[:4]) for v in first.values()]).value_counts().sort_index()
+    return {"symbols": len(first), "first_year_counts": {int(k): int(v) for k, v in years.items()}}
+
+
+def run_backtest_with_report(start: str | None = None, end: str | None = None, demo: bool = False,
+                             screen_days: str | None = None, name: str | None = None,
+                             overrides: list[str] | None = None) -> dict:
+    """Backtest über die lokale Kursablage (für lange Zeiträume vorher `canslim history`), danach Diagnose-Bericht.
+    Ohne Claude (Lookahead-Bias), Fundamentaldaten point-in-time aus EDGAR. Start ohne Angabe: der erste Tag mit
+    300 Handelstagen Vorlauf (RS über 12 Monate, 200-Tage-Linie, Bases)."""
+    import time
+
+    from canslim.backtest.engine import BacktestConfig, run_backtest
+    from canslim.backtest.report import build_report, save_backtest
+
+    from canslim.config import set_override
+
+    t0 = time.time()
+    for o in overrides or []:                     # Varianten ohne params.yaml zu ändern (z. B. FTD-Schwelle)
+        log.info("Parameter für diesen Lauf: %s", o)
+        set_override(o)
+    screen_days = screen_days or ",".join(P("implementation", "schedule", "full_screen_days", default=["MON", "THU"]))
+    days = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4}
+    weekdays = tuple(days[d.strip().lower()[:3]] for d in screen_days.split(","))
+    if demo:
+        bars = SyntheticPriceProvider(n_symbols=60, days=900).get_bars()
+    else:
+        # float32: halber Speicher bei ~10 Jahren × einigen tausend Aktien (Kurse brauchen keine 15 Stellen)
+        bars = {s: b.astype("float32") for s, b in store.load_all_bars().items()}
+        if not bars or "SPY" not in bars:
+            raise SystemExit("Keine lokalen Kursdaten (mit SPY). Erst 'canslim history --start 2016-01-01' laufen lassen.")
+    spy = bars["SPY"].index
+    start_ts = pd.Timestamp(start) if start else spy[min(300, len(spy) - 1)]
+    end_ts = pd.Timestamp(end) if end else spy[-1]
+    fund = None if demo else make_fundamentals()
+    if demo:
+        sic_map = demo_sic_map(list(bars))
+    else:
+        # alle Symbole der Kursablage: auch Aktien, die nur früher im Universum waren, brauchen ihre Gruppe
+        sic_map = load_sic_map(sorted(bars), fund)
+        if not sic_map:
+            log.warning("Keine SIC-Codes – ohne Gruppen fehlt G-05 (MUST): höchstens Tier C, also keine Käufe.")
+    cfg = BacktestConfig(start=start_ts, end=end_ts, allow_missing_must=demo, screen_weekdays=weekdays)
+    res = run_backtest(bars, cfg, fund, exchanges=None if demo else store.load_exchanges(), sic_map=sic_map)
+    meta = {"runtime_min": round((time.time() - t0) / 60, 1), "demo": demo, "overrides": overrides or [],
+            "screen_days": screen_days,
+            "fundamentals": "SEC EDGAR (point-in-time)" if fund is not None else "keine (Demo bzw. SEC_USER_AGENT fehlt)",
+            "groups": f"SIC-Codes für {len(sic_map)} Aktien" if sic_map else "keine",
+            "first_bar": str(spy[0].date()), "start": str(start_ts.date()), "end": str(end_ts.date())}
+    md, summary = build_report(res, bars, cfg, meta)
+    stem = store.runs_dir() / (name or f"backtest_{start_ts.date()}_{end_ts.date()}")
+    save_backtest(stem, res, md, summary, meta)
+    log.info("Bericht: %s.report.md", stem)
+    return {"stats": res.stats(), "report": f"{stem}.report.md", "flags": summary.get("flags", [])}
+
+
 def full_screen(as_of: date | None = None, demo: bool = False, symbols: list[str] | None = None) -> pd.DataFrame:
     as_of = as_of or market_today()
     provider = make_price_provider(demo)
@@ -108,10 +184,14 @@ def full_screen(as_of: date | None = None, demo: bool = False, symbols: list[str
         log.info("Universum: %d Symbole, davon %d mit SEC-Berichten", len(all_syms), len(symbols))
     bars = _load_prices(provider, as_of, symbols)
     idx_syms = [s for s in P("implementation", "market", "index_symbols", default=["SPY"]) if s in bars]
-    market = compute_market_timeline({s: bars[s] for s in idx_syms})
-    stocks = {s: b for s, b in bars.items() if s not in idx_syms}
     exchanges = provider.exchanges() if hasattr(provider, "exchanges") else {}
     store.save_exchanges(exchanges)
+    # M1/M2: S&P 500 und Nasdaq mit dem Gesamtvolumen von NYSE bzw. Nasdaq (aus allen geladenen Aktien)
+    dir_idx = direction_indexes(bars, exchanges or (None if demo else store.load_exchanges()))
+    market = compute_market_timeline(dir_idx)
+    if not demo:
+        store.save_market_indexes(dir_idx)
+    stocks = {s: b for s, b in bars.items() if s not in idx_syms}
     ind = {s: add_indicators(b) for s, b in stocks.items()}
     rs = rs_ratings(pd.DataFrame({s: b["close"] for s, b in stocks.items()}))
     rsl = {s: rs_line(b["close"], bars[idx_syms[0]]["close"]) for s, b in stocks.items()}
@@ -222,10 +302,17 @@ def daily_check(as_of: date | None = None, demo: bool = False) -> dict:
         syms |= set(watch.query("tier in ['A','B'] and timing in ['near_pivot','building']")["symbol"])
     bars = _load_prices(provider, as_of, sorted(syms) or ["SPY"])
     idx_syms = [s for s in P("implementation", "market", "index_symbols", default=["SPY"]) if s in bars]
-    market = compute_market_timeline({s: bars[s] for s in idx_syms})
     last_day = bars[idx_syms[0]].index[-1]
+    # Marktrichtung mit Börsenvolumen (M1): vom heutigen Screen gespeichert; fehlt der heutige Tag (Screen
+    # ausgefallen), mit ETF-Volumen rechnen und das im Journal vermerken.
+    saved = {} if demo else store.load_market_indexes()
+    fallback = not saved or any(df.index[-1] < last_day for df in saved.values())
+    market = compute_market_timeline(direction_indexes(bars) if fallback else saved)
     summary = market.summary(last_day)
     out = {"market": summary, "mode": mode, "events": []}
+    if fallback and not demo:
+        out["events"].append({"type": "market_volume_fallback", "symbol": "-",
+                              "note": "kein Screen von heute: Marktrichtung mit ETF-Volumen statt Börsenvolumen"})
     if last_day.date() != as_of:
         # Feiertag/Wochenende: keine Orders, sonst würden Aktionen vom letzten Handelstag wiederholt
         out["note"] = f"kein Handelstag (letzte Kurse vom {last_day.date()})"
@@ -236,7 +323,7 @@ def daily_check(as_of: date | None = None, demo: bool = False) -> dict:
     rs_last = None if demo else store.load_latest_rs(as_of)
     rs_today = rs_last[1] if rs_last and (as_of - rs_last[0]).days <= 7 else None
     groups = {} if demo else store.load_latest_group_members(as_of)
-    out["events"] = manage_day(pf, broker, summary["state"], ind, watch, last_day, rs_today, groups)
+    out["events"] += manage_day(pf, broker, summary["state"], ind, watch, last_day, rs_today, groups)
     out["positions"] = {s: {"shares": p.shares, "entry": round(p.entry_price, 2), "stop": round(p.stop or 0, 2),
                             "since": p.entry_date.date().isoformat()} for s, p in pf.positions.items()}
     out["pending_buys"] = pf.pending_buys

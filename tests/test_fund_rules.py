@@ -314,3 +314,16 @@ def test_simbroker_never_buys_on_credit():
     sim.buy("B", 50, "breakout", limit_price=105.0)
     sim.open_day(DAYS[0], {"A": _bar(104, 106, 103, 105), "B": _bar(105, 106, 104, 105)}.get)
     assert sim.held["B"]["qty"] == 45 and sim.cash() >= 0             # auf das vorhandene Cash gekürzt
+
+
+def test_breakout_from_two_days_ago_is_bought_in_the_buy_zone():
+    closes = [97.0] * 257 + [102.0, 103.0, 101.5]              # Breakout vor 2 Tagen, heute noch in der Zone
+    vols = [1e6] * 257 + [3e6, 1e6, 1e6]
+    ind = {"AAA": _ind(closes, vols)}
+    b = Broker()
+    ev = manage_day(Portfolio(), b, "confirmed_uptrend", ind, _watch([{"symbol": "AAA", "tier": "A"}]), DAYS[259])
+    assert _buys(b) and next(e for e in ev if e["type"] == "buy_order")["days_since_breakout"] == 2
+    b = Broker()                                               # gerade ausgestiegen -> nicht über denselben Breakout
+    pf = Portfolio(exits={"AAA": {"date": DAYS[258].date().isoformat(), "reason": "LOSS-01_stop"}})
+    manage_day(pf, b, "confirmed_uptrend", ind, _watch([{"symbol": "AAA", "tier": "A"}]), DAYS[259])
+    assert not [o for o in _buys(b) if o[3] == "breakout"]

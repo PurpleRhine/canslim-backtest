@@ -202,7 +202,11 @@ canslim_params:
 # ---------------------------------------------------------------------------
 implementation:
   market:
-    index_symbols: ["SPY", "QQQ", "DIA"]   # ETF-Proxys für S&P 500, Nasdaq, Dow
+    index_symbols: ["SPY", "QQQ", "DIA"]   # ETF-Proxys für S&P 500, Nasdaq, Dow (geladen und angezeigt)
+    direction_indexes: ["SPY", "QQQ"]      # M2: Marktrichtung nur aus S&P 500 und Nasdaq (Dow: 30 Aktien, verrauscht)
+    volume_source: "exchange"              # M1: exchange = Gesamtvolumen der Börse aus der Kursablage (Buch); etf = ETF-Volumen
+    index_volume_exchange: {SPY: "NYSE", QQQ: "NASDAQ"}
+    min_exchange_stocks: 50                # weniger Aktien einer Börse in der Ablage -> ETF-Volumen
     distribution_window_days: 25           # 5 Wochen x 5 Handelstage
     distribution_sell_count: 5             # >= 5 im Fenster -> "correction"
     distribution_pressure_count: 4         # >= 4 -> "uptrend_under_pressure"
@@ -211,6 +215,16 @@ implementation:
     rally_low_lookback_days: 30
     initial_state: "correction"            # Startzustand vor dem ersten Datentag: erst ein FTD erlaubt Käufe (M-24)
     warmup_days: 120                       # Handelstage Index-Historie vor Backtest-Start (sonst Warnung)
+  fundamentals:                            # Auslegung vager Buchstellen zu A-01/A-05 (Regelwerk §12.1)
+    a01_exceptions: true                   # F1: Ausnahmen A-04/A-09/A-10 zu A-01 (false = nur "jedes Jahr gestiegen")
+    a05_exceptions: true                   # F2: negatives Eigenkapital / Vorsteuermarge bei A-05
+    c02_turnaround: true                   # F3: Vorjahresquartal mit Verlust -> Turnaround bzw. Verlust statt "fehlt"
+    turnaround_recovery_min_pct: 25        # A-09 "scharfe Erholung": letzte 2 Quartale je ≥ +25 % ggü. Vorjahr (oder Verlust -> Gewinn)
+    ttm_near_high_pct: 5                   # A-09 "TTM-EPS am/nahe Rekord": höchstens 5 % unter dem bisherigen Hoch
+    ipo_quarters: 4                        # A-10: die letzten 4 Quartale ...
+    ipo_min_growth_pct: 25                 # ... EPS und Umsatz je ≥ +25 % ggü. Vorjahr, alle 4 Quartale mit Gewinn
+    roe_alt_pretax_margin_min_pct: 20      # A-05: zu niedriger ROE wird durch Vorsteuermarge ≥ 20 % (TTM) ausgeglichen
+    negative_equity_counts_as_roe_pass: true   # A-05: negatives Eigenkapital (Rückkäufe) bei Gewinn = erfüllt
   universe:
     min_price_usd: 15                      # ein Mindestpreis für alle Börsen (Buch: Nasdaq 15 / NYSE 20, nie < 10);
                                            # null -> Buchwerte je Börse. Geprüft am damals gehandelten Kurs.
@@ -230,6 +244,9 @@ implementation:
     min_members: 3                         # kleinere SIC-Gruppen werden auf 3 bzw. 2 Stellen zusammengefasst (G-11)
     perf_days: 126                         # 6 Monate in Handelstagen (G-02)
     confirm_min_rs: 80                     # G-05: "wichtige" Aktie = anderes Gruppenmitglied mit RS >= 80 (L-01)
+  entry:
+    buy_zone_days: 5                       # E1: kaufen, solange der Breakout höchstens 5 Handelstage her ist und der
+                                           # Kurs noch in der Kaufzone (≤ Pivot + 5 %) liegt; 1 = nur am Breakout-Tag
   ranking:
     near_pivot_max_pct: 5.0
     building_base_max_below_pivot_pct: 15.0
@@ -270,8 +287,8 @@ implementation:
       claude-opus-5-5: [4.00, 20.00]
   schedule:
     timezone: "America/New_York"
-    daily_run_time: "20:40"                # nach Ende der Nachbörse (Tagesvolumen vollständig)
-    full_screen_days: ["MON", "THU"]
+    daily_run_time: "21:30"                # nach dem täglichen Screen (Börsenvolumen für die Marktrichtung)
+    full_screen_days: ["MON", "TUE", "WED", "THU", "FRI"]   # E2: jeden Handelstag (Backtest-Standard ebenso)
   trading:
     mode: "signals_only"                   # signals_only | paper | live
     risk_per_trade_pct_of_equity: null     # Buch nennt keine %-Größe -> per Positionsanzahl

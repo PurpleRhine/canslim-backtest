@@ -11,6 +11,9 @@ Regeln (docs/CANSLIM_Regelwerk.md §3):
     M-24  Ohne FTD kein Bullenmarkt: Startzustand ist standardmäßig "correction"
           (config implementation.market.initial_state), Käufe erst nach dem ersten FTD.
 
+Indizes (M2) und Volumen (M1): direction_indexes() liefert S&P 500 (SPY) und Nasdaq (QQQ) mit dem
+Gesamtvolumen der NYSE bzw. Nasdaq aus der Kursablage – so misst das Buch Distribution Days.
+
 Alles ist kausal: der Zustand an Tag t nutzt nur Daten bis einschließlich t.
 """
 
@@ -162,3 +165,48 @@ def compute_market_timeline(indexes: dict[str, pd.DataFrame], p: MarketParams | 
 
     idx = pd.DatetimeIndex(dates)
     return MarketTimeline(pd.Series(states, index=idx, name="state"), pd.DataFrame(counts, index=idx), events)
+
+
+# --------------------------------------------------------------------------- Indizes und Volumen (M1, M2)
+def exchange_volume(bars: dict[str, pd.DataFrame], exchanges: dict[str, str],
+                    exclude: set[str] | None = None) -> dict[str, pd.Series]:
+    """Gesamtvolumen je Börse: Summe der damals gehandelten Stückzahlen (volume_raw) aller Aktien der Ablage.
+    Das Buch misst Distribution Days am Volumen der Börse (NYSE bzw. Nasdaq), nicht an einem ETF."""
+    exclude = exclude or set()
+    totals: dict[str, pd.Series] = {}
+    counts: dict[str, int] = {}
+    for sym, b in bars.items():
+        ex = (exchanges.get(sym) or "").upper()
+        if sym in exclude or not ex or b is None or b.empty:
+            continue
+        v = (b["volume_raw"] if "volume_raw" in b else b["volume"]).astype("float64")
+        totals[ex] = v if ex not in totals else totals[ex].add(v, fill_value=0.0)
+        counts[ex] = counts.get(ex, 0) + 1
+    out = {}
+    for ex, v in totals.items():
+        v = v.sort_index()
+        v.attrs["stocks"] = counts[ex]
+        out[ex] = v
+    return out
+
+
+def direction_indexes(bars: dict[str, pd.DataFrame], exchanges: dict[str, str] | None = None) -> dict[str, pd.DataFrame]:
+    """Index-Kurse für die Marktrichtung (M2: implementation.market.direction_indexes) – mit dem Volumen der
+    Börse statt des ETF-Volumens (M1: volume_source = exchange). Ohne Börsenzuordnung oder mit zu wenigen
+    Aktien je Börse bleibt es beim ETF-Volumen (z. B. Demo)."""
+    cfg = P("implementation", "market", default={}) or {}
+    idx = [s for s in cfg.get("direction_indexes", ["SPY", "QQQ"]) if s in bars]
+    out = {s: bars[s] for s in idx}
+    if cfg.get("volume_source", "exchange") != "exchange" or not exchanges:
+        return out
+    mapping = cfg.get("index_volume_exchange", {"SPY": "NYSE", "QQQ": "NASDAQ"}) or {}
+    all_idx = set(cfg.get("index_symbols", [])) | set(idx)
+    vols = exchange_volume(bars, exchanges, exclude=all_idx)
+    for s in idx:
+        v = vols.get(str(mapping.get(s, "")).upper())
+        if v is None or v.attrs.get("stocks", 0) < int(cfg.get("min_exchange_stocks", 50)):
+            continue
+        df = bars[s].copy()
+        df["volume"] = v.reindex(df.index)
+        out[s] = df
+    return out

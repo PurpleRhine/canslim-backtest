@@ -36,3 +36,52 @@ def test_handle_collapsing_into_lower_half_is_not_a_handle():
     assert abs(b.pivot - 100) < 1                     # Pivot = Base-Hoch, nicht das Hoch des "Handles"
     assert any("Handle ungültig" in r for r in b.reasons)
     assert "B-handle_upper_half" not in b.checks
+
+
+def test_base_window_gives_identical_base_on_long_history():
+    import numpy as np
+    import pandas as pd
+
+    from canslim.data.prices import SyntheticPriceProvider
+    from canslim.screen import bases as B
+    from canslim.screen.screener import base_window
+    from canslim.screen.technicals import weekly
+
+    bars = SyntheticPriceProvider(n_symbols=12, days=2600).get_bars()
+    cols = ["open", "high", "low", "close", "volume"]
+    for sym in [s for s in bars if s.startswith("SYN")]:
+        for end in bars[sym].index[[-1, -137, -900]]:
+            daily = bars[sym].loc[:end]
+            full, short = B.detect_base(weekly(daily[cols])), B.detect_base(weekly(base_window(daily)[cols]))
+            assert (full.found, full.base_type, full.pivot, full.weeks, full.depth_pct, full.prior_uptrend_pct) == \
+                (short.found, short.base_type, short.pivot, short.weeks, short.depth_pct, short.prior_uptrend_pct)
+            assert {k: v for k, v in full.checks.items()} == {k: v for k, v in short.checks.items()}
+            assert np.isclose(full.tight_weeks or 0, short.tight_weeks or 0) and full.dry_up == short.dry_up
+
+
+def test_buy_zone_signal_catches_breakouts_of_the_last_days():
+    import pandas as pd
+
+    from canslim.screen.bases import breakout_signal, buy_zone_signal
+    from canslim.screen.technicals import add_indicators
+
+    def ind(tail_closes, tail_vols):
+        closes = [97.0] * 200 + tail_closes
+        vols = [1e6] * 200 + tail_vols
+        idx = pd.bdate_range("2024-01-01", periods=len(closes))
+        return add_indicators(pd.DataFrame({"open": closes, "high": closes, "low": closes, "close": closes,
+                                            "volume": vols}, index=idx))
+
+    today = ind([102.0], [3e6])
+    assert buy_zone_signal(today, 100.0) == 0 and breakout_signal(today, 100.0)
+    three = ind([102.0, 103.0, 101.5, 104.0], [3e6, 1e6, 1e6, 1e6])         # Breakout vor 3 Tagen, noch in der Zone
+    assert buy_zone_signal(three, 100.0) == 3 and not breakout_signal(three, 100.0)
+    assert buy_zone_signal(three, 100.0, days=1) is None                     # nur Breakout-Tag wie früher
+    old = ind([102.0] + [103.0] * 5, [3e6] + [1e6] * 5)                      # 5 Tage her -> außerhalb von 5 Tagen
+    assert buy_zone_signal(old, 100.0) is None
+    weak = ind([102.0, 103.0], [1.2e6, 1e6])                                 # Breakout-Volumen nur +20 %
+    assert buy_zone_signal(weak, 100.0) is None
+    failed = ind([102.0, 99.0, 102.0], [3e6, 1e6, 1e6])                      # zwischendurch unter dem Pivot
+    assert buy_zone_signal(failed, 100.0) is None
+    extended = ind([102.0, 106.0], [3e6, 1e6])                               # heute > Pivot + 5 %
+    assert buy_zone_signal(extended, 100.0) is None

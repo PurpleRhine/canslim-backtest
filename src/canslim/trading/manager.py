@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 import pandas as pd
 
 from canslim.config import P
-from canslim.screen.bases import breakout_signal
+from canslim.screen.bases import buy_zone_signal
 from canslim.screen.technicals import weekly
 from canslim.trading.broker import Broker
 from canslim.trading.risk import Position, buy_pct, evaluate_exit, initial_stop, max_positions, pyramid_signal
@@ -286,11 +286,14 @@ def manage_day(pf: Portfolio, broker: Broker, market_state: str, daily: dict[str
         for row in w.to_dict("records"):
             sym, pivot = row["symbol"], row.get("pivot")
             ind = daily.get(sym)
-            if close_of(sym) is None or not pd.notna(pivot) or not breakout_signal(ind, float(pivot)):
+            if close_of(sym) is None or not pd.notna(pivot) or sym in pf.exits:
+                continue      # nach einem Ausstieg nur über den Rückkauf (E2), nicht erneut über denselben Breakout
+            ago = buy_zone_signal(ind, float(pivot))              # E1: Breakout <= 5 Tage her, noch in der Kaufzone
+            if ago is None:
                 continue
             vol = ind["vol_pct_vs_avg"].iloc[-1]
             breakouts.append({"symbol": sym, "pivot": float(pivot), "limit": float(pivot) * (1 + chase),
-                              "reason": "breakout", "tier": row["tier"], "rule": "A1",
+                              "reason": "breakout", "tier": row["tier"], "rule": "A1", "days_since_breakout": ago,
                               "key": (row["tier"] != "A", -_num(row.get("rs_rating"), 0),
                                       _num(row.get("group_rank"), 10_000), -_num(vol, 0))})
     cands += sorted(breakouts, key=lambda c: c["key"])
@@ -326,6 +329,7 @@ def manage_day(pf: Portfolio, broker: Broker, market_state: str, daily: dict[str
             pf.exits.pop(sym, None)
             close = close_of(sym)
             _event(events, "buy_order", sym, qty=qty, limit=round(c["limit"], 2), reason=c["reason"], rule=c["rule"],
+                   days_since_breakout=c.get("days_since_breakout"),
                    pct_of_equity=round(qty * c["limit"] / equity * 100, 1),
                    planned_stop=round(initial_stop(min(close, c["limit"])), 2))   # LOSS-07: Stop vor dem Kauf
     return events

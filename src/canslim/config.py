@@ -83,3 +83,23 @@ def P(*keys: str, default: Any = None, path: str | None = None) -> Any:
             return default
         node = node[k]
     return node
+
+
+def set_override(assignment: str, path: str | None = None) -> tuple[list[str], Any]:
+    """Überschreibt einen Parameter nur für diesen Prozess, z. B. für Backtest-Varianten:
+    "implementation.market.ftd_min_gain_pct=1.25". Der Wert wird als YAML gelesen (Zahl, Liste, true …).
+    params.yaml selbst bleibt unverändert."""
+    key, _, raw = assignment.partition("=")
+    keys = [k for k in key.strip().split(".") if k]
+    if not keys or not _:
+        raise ValueError(f"Erwartet schluessel.pfad=wert, bekommen: {assignment!r}")
+    node = load_params(path)
+    for k in keys[:-1]:
+        if not isinstance(node.get(k), dict):
+            raise KeyError(f"Unbekannter Parameterpfad: {key}")
+        node = node[k]
+    if keys[-1] not in node:
+        raise KeyError(f"Unbekannter Parameter: {key}")
+    value = yaml.safe_load(raw)
+    node[keys[-1]] = value
+    return keys, value
