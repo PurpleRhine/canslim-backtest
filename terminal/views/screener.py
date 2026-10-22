@@ -96,8 +96,9 @@ def _ranking(run: pd.DataFrame) -> None:
         fm = r.fund_metrics if isinstance(r.fund_metrics, dict) else {}
         ch = r.checks if isinstance(r.checks, dict) else {}
         tm, tc = TIMING_TEXT.get(r.timing, (str(r.timing).upper(), "mut"))
-        if getattr(r, "breakout_today", False):
-            tm, tc = "BREAKOUT", "up"
+        zl = A.zone_label(r)                       # Breakout heute bzw. noch in der Kaufzone (E1)
+        if zl:
+            tm, tc = zl
         growth = [g for g in (fm.get("eps_annual_growth") or []) if g is not None]
         tier_c = {"A": "up", "B": "blu", "C": "amb"}.get(r.tier, "mut")
         cells = [ui.sym_link(r.symbol), (f'<b>{ui.esc(r.tier)}</b>', tier_c), ui.num(r.score, 0), (tm, tc), ui.num(r.close),
@@ -113,7 +114,8 @@ def _ranking(run: pd.DataFrame) -> None:
         ui.empty("Keine Treffer für diese Filter.")
     body += ('<div class="t-note" style="padding:8px 12px;border-top:1px solid #1F2733">Tier A = alle MUST-Regeln + ≥ 70 % der '
              'SHOULD-Regeln · B = alle MUST · C = genau eine MUST verfehlt, MUST-Daten fehlen oder Bottom-Gruppe (G-02). Kaufkandidat = Tier A/B UND '
-             'Timing „Near Pivot“ UND Markt bestätigt (BUY-01). Spaltenköpfe zeigen den Regeltext.</div>')
+             'Timing „Near Pivot“ UND Markt bestätigt (BUY-01). KAUFZONE T+n = Breakout vor n Tagen, Kurs noch bis '
+             'Pivot + 5 % (E1). Spaltenköpfe zeigen den Regeltext.</div>')
     ui.html_panel("Rangliste · Qualität × Timing", f"{len(run)} Treffer · ● erfüllt · ✕ verfehlt · – keine Daten", body)
 
 

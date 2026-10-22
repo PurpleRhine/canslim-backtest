@@ -799,6 +799,15 @@ def exposure_by_group(positions: list[dict], equity: float, groups: dict[str, st
     return sorted(((k, v[0], int(v[1])) for k, v in agg.items()), key=lambda x: -x[1])
 
 
+def zone_label(row) -> tuple[str, str] | None:
+    """E1: Breakout heute (BREAKOUT) bzw. vor n Tagen und noch in der Kaufzone (KAUFZONE T+n); sonst None."""
+    ago = getattr(row, "buy_zone_days_ago", None) if not isinstance(row, dict) else row.get("buy_zone_days_ago")
+    if ago is not None and pd.notna(ago):
+        return ("BREAKOUT", "up") if int(ago) == 0 else (f"KAUFZONE T+{int(ago)}", "up")
+    today = getattr(row, "breakout_today", False) if not isinstance(row, dict) else row.get("breakout_today")
+    return ("BREAKOUT", "up") if bool(today) and pd.notna(today) else None
+
+
 def review_n_factor(review) -> bool | None:
     """Claude-Review: N-Faktor erkannt (True/False) oder None (kein Review, Fehler, keine Aussage)."""
     if not isinstance(review, dict) or not review or "error" in review or "skipped" in review:

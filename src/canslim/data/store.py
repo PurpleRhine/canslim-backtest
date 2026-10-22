@@ -67,6 +67,25 @@ def load_sic_map() -> dict[str, dict]:
     return json.loads(f.read_text()) if f.exists() else {}
 
 
+def save_market_indexes(frames: dict[str, pd.DataFrame]) -> None:
+    """Index-Kurse mit dem Volumen, das die Marktrichtung nutzt (Börsenvolumen, M1) – vom Screen gespeichert,
+    damit täglicher Check und Terminal denselben Marktzustand rechnen, ohne alle Aktien zu laden."""
+    if not frames:
+        return
+    rows = [df[["open", "high", "low", "close", "volume"]].assign(symbol=s) for s, df in frames.items()]
+    out = pd.concat(rows)
+    out.index.name = "timestamp"
+    out.to_parquet(data_dir() / "market_indexes.parquet")
+
+
+def load_market_indexes() -> dict[str, pd.DataFrame]:
+    f = data_dir() / "market_indexes.parquet"
+    if not f.exists():
+        return {}
+    df = pd.read_parquet(f)
+    return {s: g.drop(columns="symbol") for s, g in df.groupby("symbol")}
+
+
 def runs_dir() -> Path:
     p = data_dir() / "runs"
     p.mkdir(parents=True, exist_ok=True)

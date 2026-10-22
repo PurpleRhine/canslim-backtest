@@ -66,10 +66,16 @@ class EdgarFundamentals:
         rev_q = quarterly_series(f, "revenue", as_of)["value"]
         eps_y = annual_series(f, "eps_diluted", as_of)["value"]
         ni_q = quarterly_series(f, "net_income", as_of)["value"]
+        pt_q = quarterly_series(f, "pretax_income", as_of)["value"]
         eq = instant_series(f, "equity", as_of)["value"]
         ni_ttm = float(ni_q.iloc[-4:].sum()) if len(ni_q) >= 4 else None
         equity = float(eq.iloc[-1]) if len(eq) else None
-        res = evaluate_fundamentals(eps_q, rev_q, eps_y, ni_ttm, equity)
+        # TTM-Vorsteuermarge nur, wenn Vorsteuergewinn und Umsatz dieselben 4 Quartale abdecken
+        common = pt_q.index.intersection(rev_q.index).sort_values()[-4:]
+        pretax_ttm = float(pt_q.loc[common].sum()) if len(common) == 4 else None
+        revenue_ttm = float(rev_q.loc[common].sum()) if len(common) == 4 else None
+        res = evaluate_fundamentals(eps_q, rev_q, eps_y, ni_ttm, equity,
+                                    pretax_ttm=pretax_ttm, revenue_ttm=revenue_ttm)
         if len(eps_q):
             res.metrics["last_quarter_end"] = eps_q.index[-1].date().isoformat()
         return res

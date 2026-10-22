@@ -43,8 +43,11 @@ def main(argv: list[str] | None = None) -> None:
         if name == "backtest":
             p.add_argument("--start", default=None, help="Standard: erster Tag mit 300 Handelstagen Vorlauf")
             p.add_argument("--end", default=None)
-            p.add_argument("--screen-days", default="mon,thu", help="Wochentage der Screens, z. B. mon,thu oder thu")
+            p.add_argument("--screen-days", default=None,
+                           help="Wochentage der Screens, z. B. mon,thu (Standard: schedule.full_screen_days)")
             p.add_argument("--name", default=None, help="Dateiname unter data/runs/ (Standard backtest_<start>_<ende>)")
+            p.add_argument("--set", action="append", default=[], metavar="PFAD=WERT",
+                           help="Parameter nur für diesen Lauf, z. B. implementation.market.ftd_min_gain_pct=1.25")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
@@ -66,10 +69,17 @@ def main(argv: list[str] | None = None) -> None:
         from canslim.market.direction import compute_market_timeline
         from canslim.pipeline.runs import make_price_provider
 
-        prov = make_price_provider(args.demo)
-        end = _date(args.date) or market_today()
-        bars = prov.get_bars(["SPY", "QQQ", "DIA"], end - pd.Timedelta(days=400), end)
-        tl = compute_market_timeline({k: v for k, v in bars.items() if k in ("SPY", "QQQ", "DIA")})
+        from canslim.data import store
+        from canslim.market.direction import direction_indexes
+
+        saved = {} if args.demo else store.load_market_indexes()   # Börsenvolumen aus dem letzten Screen (M1)
+        if saved:
+            tl = compute_market_timeline(saved)
+        else:
+            prov = make_price_provider(args.demo)
+            end = _date(args.date) or market_today()
+            tl = compute_market_timeline(direction_indexes(
+                prov.get_bars(["SPY", "QQQ", "DIA"], end - pd.Timedelta(days=400), end)))
         print(json.dumps(tl.summary(), indent=2, default=str))
 
     elif args.cmd == "history":
@@ -103,7 +113,7 @@ def main(argv: list[str] | None = None) -> None:
         from canslim.pipeline.runs import run_backtest_with_report
 
         out = run_backtest_with_report(args.start, args.end, demo=args.demo, screen_days=args.screen_days,
-                                       name=args.name)
+                                       name=args.name, overrides=args.set)
         print(json.dumps(out["stats"], indent=2, default=float))
         print(f"\nBericht: {out['report']}")
         for f in out["flags"]:

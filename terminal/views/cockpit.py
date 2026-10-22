@@ -24,7 +24,7 @@ EVENT_LABELS = {"buy_order": ("KAUFORDER", "up"), "buy_filled": ("KAUF", "up"), 
                 "buys_blocked": ("KÄUFE GESPERRT", "dn"), "cash_quota_open": ("CASH-QUOTE", "amb"),
                 "skipped_group_limit": ("GRUPPE VOLL", "mut"), "skipped_no_slot": ("KEIN PLATZ", "mut"),
                 "skipped_no_cash": ("KEIN CASH", "mut"), "swap_buy_dropped": ("TAUSCH VERWORFEN", "mut"),
-                "order_error": ("ORDER-FEHLER", "dn")}
+                "order_error": ("ORDER-FEHLER", "dn"), "market_volume_fallback": ("ETF-VOLUMEN", "amb")}
 
 
 def render() -> None:
@@ -174,7 +174,10 @@ def _event_text(e: dict) -> str:
     s = e.get("symbol", "")
     t = e.get("type")
     if t == "buy_order":
-        return f"{s} {e.get('qty')} Stk · Limit {ui.num(e.get('limit'))} · {e.get('reason', '')}"
+        zone = f" · Kaufzone T+{e['days_since_breakout']}" if e.get("days_since_breakout") else ""
+        return f"{s} {e.get('qty')} Stk · Limit {ui.num(e.get('limit'))} · {e.get('reason', '')}{zone}"
+    if t == "market_volume_fallback":
+        return e.get("note", "")
     if t == "sell":
         return f"{s} {A.exit_label(e.get('reason'))} · Schluss {ui.num(e.get('close'))}"
     if t == "stop_set":
@@ -256,8 +259,7 @@ def _watchlist(root: str) -> None:
         price = float(b["close"].iloc[-1]) if b is not None and len(b) else r.close
         vol = A._volume_pct(b).iloc[-1] if b is not None and len(b) > 50 else r.vol_pct_vs_avg
         d = (price / r.pivot - 1) * 100 if r.pivot else np.nan
-        tm, tc = ("BREAKOUT", "up") if getattr(r, "breakout_today", False) else \
-            (("NEAR PIVOT", "up") if r.timing == "near_pivot" else ("BUILDING", "amb"))
+        tm, tc = A.zone_label(r) or (("NEAR PIVOT", "up") if r.timing == "near_pivot" else ("BUILDING", "amb"))
         eps = (r.fund_metrics or {}).get("eps_q_growth_last") if isinstance(r.fund_metrics, dict) else None
         rows.append([ui.sym_link(r.symbol), r.tier, (tm, tc), ui.num(price), ui.num(r.pivot), (ui.pct(d), "up" if d >= 0 else "amb"),
                      (ui.num(r.pivot * (1 + chase / 100)), "mut"), (ui.pct(vol, 0), "up" if pd.notna(vol) and vol >= 40 else "mut"),

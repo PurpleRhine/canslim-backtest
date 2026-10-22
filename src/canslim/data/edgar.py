@@ -46,6 +46,10 @@ TAG_CANDIDATES: dict[str, list[tuple[str, str, str]]] = {
         ("us-gaap", "RevenueFromContractWithCustomerIncludingAssessedTax", "USD"),
     ],
     "net_income": [("us-gaap", "NetIncomeLoss", "USD")],
+    "pretax_income": [   # Vorsteuergewinn (Ausnahme zu A-05: starke Vorsteuermarge)
+        ("us-gaap", "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest", "USD"),
+        ("us-gaap", "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments", "USD"),
+    ],
     "equity": [
         ("us-gaap", "StockholdersEquity", "USD"),
         ("us-gaap", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest", "USD"),
@@ -55,7 +59,7 @@ TAG_CANDIDATES: dict[str, list[tuple[str, str, str]]] = {
     "operating_cash_flow": [("us-gaap", "NetCashProvidedByUsedInOperatingActivities", "USD")],
 }
 
-FLOW_METRICS = {"eps_diluted", "revenue", "net_income", "operating_cash_flow"}  # Zeitraumgrößen
+FLOW_METRICS = {"eps_diluted", "revenue", "net_income", "operating_cash_flow", "pretax_income"}  # Zeitraumgrößen
 QUARTER_DAYS = (70, 105)
 YEAR_DAYS = (340, 380)
 

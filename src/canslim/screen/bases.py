@@ -178,3 +178,28 @@ def breakout_signal(ind: pd.DataFrame, pivot: float | None) -> bool:
         return False
     return bool(prev_close <= pivot < day["close"] <= pivot * (1 + ep.get("max_chase_above_pivot_pct", 5) / 100)
                 and day["vol_pct_vs_avg"] >= ep.get("breakout_volume_min_pct_above_avg", 40))
+
+
+def buy_zone_signal(ind: pd.DataFrame, pivot: float | None, days: int | None = None) -> int | None:
+    """E1 – Kauf in der Kaufzone (BUY-04: bis 5 % über dem Pivot): Der Breakout (Schluss kreuzt das Pivot bei
+    Volumen >= +40 %) liegt höchstens `days` Handelstage zurück, seitdem schloss die Aktie nie wieder unter dem
+    Pivot, und heute liegt der Schluss noch in der Kaufzone. Rückgabe: Tage seit dem Breakout (0 = heute) oder None.
+    Mit days=1 ist das genau breakout_signal(); größere Werte fangen Aktien, die schon über dem Pivot standen,
+    als der Screen sie gefunden hat, oder deren Breakout zwischen zwei Screens lag."""
+    ep = P("canslim_params", "entry", default={})
+    days = days or int(P("implementation", "entry", "buy_zone_days", default=5))
+    if pivot is None or pd.isna(pivot) or len(ind) < 2 or "vol_pct_vs_avg" not in ind:
+        return None
+    close, vol = ind["close"].to_numpy(dtype=float), ind["vol_pct_vs_avg"].to_numpy(dtype=float)
+    if not (pivot < close[-1] <= pivot * (1 + ep.get("max_chase_above_pivot_pct", 5) / 100)):
+        return None
+    min_vol = ep.get("breakout_volume_min_pct_above_avg", 40)
+    n = len(close)
+    for k in range(min(days, n - 1)):
+        i = n - 1 - k
+        if close[i - 1] > pivot:
+            continue
+        if close[i] > pivot and not np.isnan(vol[i]) and vol[i] >= min_vol and (close[i:] > pivot).all():
+            return k
+        return None                                  # letzter Schluss <= Pivot vor heute: kein Breakout im Fenster
+    return None

@@ -131,6 +131,13 @@ def build_report(res, bars: dict[str, pd.DataFrame], cfg, meta: dict | None = No
     md.append(f"Erstellt {pd.Timestamp.now():%Y-%m-%d %H:%M} · Laufzeit {meta.get('runtime_min', '–')} min · "
               f"Startkapital {_num(cfg.initial_equity)} $ · Slippage {cfg.slippage_bps:.0f} bp · "
               f"Screens an Wochentagen {list(cfg.screen_weekdays)}\n")
+    mk = P("implementation", "market", default={}) or {}
+    md.append(f"Marktrichtung: {', '.join(mk.get('direction_indexes', []))} mit "
+              f"{'Börsenvolumen (NYSE/Nasdaq aus der Kursablage)' if mk.get('volume_source') == 'exchange' else 'ETF-Volumen'}, "
+              f"FTD ab +{mk.get('ftd_min_gain_pct')} %. Kaufzone: Breakout bis "
+              f"{P('implementation', 'entry', 'buy_zone_days', default=1)} Tage zurück.\n")
+    if meta.get("overrides"):
+        md.append("**Parameter-Änderungen dieses Laufs:** " + ", ".join(f"`{o}`" for o in meta["overrides"]) + "\n")
     uni = getattr(res, "universe", {}) or {}
     md.append(f"Universum: {_num(uni.get('stocks'))} Aktien mit Kursen, davon {_num(uni.get('eligible'))} im Zeitraum "
               f"handelbar (Preis/Liquidität). Fundamentaldaten: {meta.get('fundamentals', '–')}. "
@@ -283,8 +290,15 @@ def build_report(res, bars: dict[str, pd.DataFrame], cfg, meta: dict | None = No
             md.append(f"\n**{title}** · Buch: {book}\n\n" + _table(["Gruppe", "Trades", "Treffer", "Ø Rendite", "Median",
                                                                     "Σ P&L $"], rows))
             _flag_buckets(flags, title, stats)
+        rows, stats = _bucket_table(feat, "zone_days", [0, 1, 3, 6], ["am Breakout-Tag", "1–2 Tage danach",
+                                                                       "3–5 Tage danach"])
+        entry_stats["zone_days"] = stats
+        md.append("\n**Kauf nach dem Breakout (E1 Kaufzone)** · Buch: BUY-04 Kauf bis 5 % über Pivot\n\n" + _table(
+            ["Gruppe", "Trades", "Treffer", "Ø Rendite", "Median", "Σ P&L $"], rows))
         for title, col in (("Tier beim Kauf", "tier"), ("Base-Typ", "base_type"), ("Einstiegsart", "reason_in"),
-                           ("Marktzustand am Signaltag", "market")):
+                           ("Marktzustand am Signaltag", "market"),
+                           ("A-01 erfüllt über (F1: rising / one_down_year / turnaround / ipo)", "a01_path"),
+                           ("A-05 erfüllt über (F2: roe / negative_equity / pretax_margin)", "a05_path")):
             rows, stats = _cat_table(feat, col)
             entry_stats[col] = stats
             md.append(f"\n**{title}**\n\n" + _table(["Gruppe", "Trades", "Treffer", "Ø Rendite", "Median", "Σ P&L $"], rows))
@@ -405,11 +419,12 @@ def build_report(res, bars: dict[str, pd.DataFrame], cfg, meta: dict | None = No
                           for m in missed[:20]]))
         why = Counter(m["reason"] for m in missed)
         md.append("\nGründe insgesamt: " + ", ".join(f"{k}: {v}" for k, v in why.most_common()) + "\n")
-        if why.get("kein Breakout-Signal erkannt", 0) >= max(5, len(missed) // 2):
-            flags.append(f"**Verpasste Gewinner:** {why['kein Breakout-Signal erkannt']} von {len(missed)} großen Läufen ohne "
-                         "erkanntes Breakout-Signal. Das Signal verlangt Schluss über Pivot UND Vortag darunter UND Volumen "
-                         "≥ +40 % am selben Tag – Kandidaten: Pivot-Erkennung (Handle), Kauf in der Kaufzone an Folgetagen, "
-                         "Volumen-Schwelle.")
+        no_sig = sum(v for k, v in why.items() if k.startswith("kein Kaufsignal"))
+        if no_sig >= max(5, len(missed) // 2):
+            top = max(((k, v) for k, v in why.items() if k.startswith("kein Kaufsignal")), key=lambda kv: kv[1])
+            flags.append(f"**Verpasste Gewinner:** {no_sig} von {len(missed)} großen Läufen ohne Kaufsignal; häufigster "
+                         f"Grund „{top[0].split(': ', 1)[-1]}“ ({top[1]}×). Je nach Grund: Volumen-Schwelle, Länge der "
+                         "Kaufzone (implementation.entry.buy_zone_days) oder Pivot-Erkennung prüfen.")
     else:
         md.append("_keine gefunden_\n")
 
@@ -421,6 +436,7 @@ def build_report(res, bars: dict[str, pd.DataFrame], cfg, meta: dict | None = No
     summary["flags"] = flags
     md.append("\n## Parameter dieses Laufs\n\n```json\n" + json.dumps({
         "universe": P("implementation", "universe"), "market": P("implementation", "market"),
+        "fundamentals": P("implementation", "fundamentals"), "entry": P("implementation", "entry"),
         "portfolio": P("implementation", "portfolio"), "exit": P("implementation", "exit"),
         "entry_book": P("canslim_params", "entry"), "exit_loss_book": P("canslim_params", "exit_loss"),
     }, indent=1, default=str) + "\n```\n")
@@ -449,6 +465,11 @@ def _entry_features(closed: pd.DataFrame, res, bars: dict[str, pd.DataFrame]) ->
     scr = scr.sort_values("date")
     idx = bars["SPY"].index if "SPY" in bars else None
     states = res.market_states
+    zone = {}                                         # (Symbol, Signaltag) -> Tage seit Breakout beim Kaufauftrag
+    for day in res.journal or []:
+        for e in day["events"]:
+            if e["type"] == "buy_order" and e.get("reason") == "breakout":
+                zone[(e["symbol"], pd.Timestamp(day["date"]))] = e.get("days_since_breakout")
     out = []
     for r in closed.itertuples():
         sig = idx[idx < r.entry_date][-1] if idx is not None and (idx < r.entry_date).any() else r.entry_date
@@ -472,9 +493,11 @@ def _entry_features(closed: pd.DataFrame, res, bars: dict[str, pd.DataFrame]) ->
                     "eps_q": fm.get("eps_q_growth_last", np.nan),
                     "group_pct": gpct, "tier": row["tier"] if row is not None else None,
                     "base_type": row["base_type"] if row is not None else None, "reason_in": r.reason_in,
-                    "market": states.loc[:sig].iloc[-1] if states is not None and len(states.loc[:sig]) else None})
+                    "market": states.loc[:sig].iloc[-1] if states is not None and len(states.loc[:sig]) else None,
+                    "a01_path": fm.get("a01_path") or "–", "a05_path": fm.get("a05_path") or "–",
+                    "zone_days": zone.get((r.symbol, sig))})
     df = pd.DataFrame(out)
-    for c in ("breakout_vol", "above_pivot", "base_depth", "base_weeks", "rs", "eps_q", "group_pct"):
+    for c in ("breakout_vol", "above_pivot", "base_depth", "base_weeks", "rs", "eps_q", "group_pct", "zone_days"):
         df[c] = pd.to_numeric(df[c], errors="coerce")
     return df
 
@@ -510,15 +533,35 @@ def _funnel(screens: dict) -> tuple[dict, dict]:
                     for k in keys}
 
 
-def _breakout_days(bars: pd.DataFrame | None, pivot: float, start, until) -> list[pd.Timestamp]:
-    """Tage im Fenster, an denen das Kaufsignal (bases.breakout_signal) für diesen Pivot ausgelöst hätte."""
-    from canslim.screen.bases import breakout_signal
+def _breakout_days(bars: pd.DataFrame | None, pivot: float, start, until) -> tuple[list[pd.Timestamp], str]:
+    """Tage im Fenster, an denen das Kaufsignal (bases.buy_zone_signal, wie im Lauf) für diesen Pivot ausgelöst
+    hätte – und ohne Signal der genaue Grund (R1)."""
+    from canslim.screen.bases import buy_zone_signal
     from canslim.screen.technicals import add_indicators
 
     if bars is None or not pd.notna(pivot):
-        return []
-    ind = add_indicators(bars.loc[: until])
-    return [d for d in ind.loc[start:until].index if breakout_signal(ind.loc[:d], float(pivot))]
+        return [], "keine Kursdaten"
+    pivot = float(pivot)
+    ind = add_indicators(bars.loc[: until].astype("float64"))
+    days = [d for d in ind.loc[start:until].index if buy_zone_signal(ind.loc[:d], pivot) is not None]
+    if days:
+        return days, ""
+    w = ind.loc[start:until]
+    ep = P("canslim_params", "entry", default={})
+    chase = 1 + ep.get("max_chase_above_pivot_pct", 5) / 100
+    min_vol = ep.get("breakout_volume_min_pct_above_avg", 40)
+    before = ind.loc[:start]
+    if len(before) >= 2 and float(before["close"].iloc[-1]) > pivot:
+        return [], "stand beim Screen schon über dem Pivot (Breakout davor)"
+    if not (w["close"] > pivot).any():
+        return [], "nie über dem Pivot geschlossen"
+    prev = ind["close"].shift(1).loc[start:until]
+    cross = w[(prev <= pivot) & (w["close"] > pivot)]
+    if len(cross) and (cross["vol_pct_vs_avg"] < min_vol).all():
+        return [], f"über dem Pivot, aber Volumen < +{min_vol:.0f} %"
+    if len(cross) and (cross["close"] > pivot * chase).all():
+        return [], "über die Kaufzone gesprungen (> Pivot + 5 %)"
+    return [], "anderer Grund (Pivot verschoben, Rückfall unter Pivot)"
 
 
 def _missed(res, closes: dict[str, pd.Series], rt: pd.DataFrame, bars: dict[str, pd.DataFrame] | None = None,
@@ -559,7 +602,7 @@ def _missed(res, closes: dict[str, pd.Series], rt: pd.DataFrame, bars: dict[str,
             conf = (st == "confirmed_uptrend").mean() * 100 if len(st) else np.nan
             # Signal-Tage nur bis zum nächsten Screen prüfen (danach gilt ggf. ein neuer Pivot)
             sig_until = min(until, d + pd.Timedelta(days=30))
-            bo = _breakout_days((bars or {}).get(sym), pivot, d, sig_until)
+            bo, why = _breakout_days((bars or {}).get(sym), pivot, d, sig_until)
             bo_conf = [x for x in bo if states is not None and len(states.loc[:x])
                        and states.loc[:x].iloc[-1] == "confirmed_uptrend"]
             if "skipped_no_slot" in ev:
@@ -573,7 +616,7 @@ def _missed(res, closes: dict[str, pd.Series], rt: pd.DataFrame, bars: dict[str,
             elif bo and not bo_conf:
                 reason = "Breakout bei unbestätigtem Markt"
             elif not bo:
-                reason = "kein Breakout-Signal erkannt"
+                reason = f"kein Kaufsignal: {why}"
             else:
                 reason = "Breakout erkannt, nicht gekauft (Rangfolge/Daten)"
             out.append({"symbol": sym, "date": d.date().isoformat(), "max_gain": gain, "confirmed_pct": conf,

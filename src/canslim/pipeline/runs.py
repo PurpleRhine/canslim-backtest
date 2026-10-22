@@ -16,7 +16,7 @@ from canslim.config import P, load_secrets, market_today
 from canslim.data import store
 from canslim.data.prices import AlpacaPriceProvider, PriceProvider, SyntheticPriceProvider
 from canslim.data.sync import sync_bars
-from canslim.market.direction import compute_market_timeline
+from canslim.market.direction import compute_market_timeline, direction_indexes
 from canslim.screen.groups import group_table
 from canslim.screen.screener import screen_universe
 from canslim.screen.technicals import add_indicators, rs_line, rs_ratings
@@ -122,7 +122,8 @@ def load_history(start: date, end: date | None = None, batch: int = 300) -> dict
 
 
 def run_backtest_with_report(start: str | None = None, end: str | None = None, demo: bool = False,
-                             screen_days: str = "mon,thu", name: str | None = None) -> dict:
+                             screen_days: str | None = None, name: str | None = None,
+                             overrides: list[str] | None = None) -> dict:
     """Backtest über die lokale Kursablage (für lange Zeiträume vorher `canslim history`), danach Diagnose-Bericht.
     Ohne Claude (Lookahead-Bias), Fundamentaldaten point-in-time aus EDGAR. Start ohne Angabe: der erste Tag mit
     300 Handelstagen Vorlauf (RS über 12 Monate, 200-Tage-Linie, Bases)."""
@@ -131,7 +132,13 @@ def run_backtest_with_report(start: str | None = None, end: str | None = None, d
     from canslim.backtest.engine import BacktestConfig, run_backtest
     from canslim.backtest.report import build_report, save_backtest
 
+    from canslim.config import set_override
+
     t0 = time.time()
+    for o in overrides or []:                     # Varianten ohne params.yaml zu ändern (z. B. FTD-Schwelle)
+        log.info("Parameter für diesen Lauf: %s", o)
+        set_override(o)
+    screen_days = screen_days or ",".join(P("implementation", "schedule", "full_screen_days", default=["MON", "THU"]))
     days = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4}
     weekdays = tuple(days[d.strip().lower()[:3]] for d in screen_days.split(","))
     if demo:
@@ -154,7 +161,8 @@ def run_backtest_with_report(start: str | None = None, end: str | None = None, d
             log.warning("Keine SIC-Codes – ohne Gruppen fehlt G-05 (MUST): höchstens Tier C, also keine Käufe.")
     cfg = BacktestConfig(start=start_ts, end=end_ts, allow_missing_must=demo, screen_weekdays=weekdays)
     res = run_backtest(bars, cfg, fund, exchanges=None if demo else store.load_exchanges(), sic_map=sic_map)
-    meta = {"runtime_min": round((time.time() - t0) / 60, 1), "demo": demo,
+    meta = {"runtime_min": round((time.time() - t0) / 60, 1), "demo": demo, "overrides": overrides or [],
+            "screen_days": screen_days,
             "fundamentals": "SEC EDGAR (point-in-time)" if fund is not None else "keine (Demo bzw. SEC_USER_AGENT fehlt)",
             "groups": f"SIC-Codes für {len(sic_map)} Aktien" if sic_map else "keine",
             "first_bar": str(spy[0].date()), "start": str(start_ts.date()), "end": str(end_ts.date())}
@@ -176,10 +184,14 @@ def full_screen(as_of: date | None = None, demo: bool = False, symbols: list[str
         log.info("Universum: %d Symbole, davon %d mit SEC-Berichten", len(all_syms), len(symbols))
     bars = _load_prices(provider, as_of, symbols)
     idx_syms = [s for s in P("implementation", "market", "index_symbols", default=["SPY"]) if s in bars]
-    market = compute_market_timeline({s: bars[s] for s in idx_syms})
-    stocks = {s: b for s, b in bars.items() if s not in idx_syms}
     exchanges = provider.exchanges() if hasattr(provider, "exchanges") else {}
     store.save_exchanges(exchanges)
+    # M1/M2: S&P 500 und Nasdaq mit dem Gesamtvolumen von NYSE bzw. Nasdaq (aus allen geladenen Aktien)
+    dir_idx = direction_indexes(bars, exchanges or (None if demo else store.load_exchanges()))
+    market = compute_market_timeline(dir_idx)
+    if not demo:
+        store.save_market_indexes(dir_idx)
+    stocks = {s: b for s, b in bars.items() if s not in idx_syms}
     ind = {s: add_indicators(b) for s, b in stocks.items()}
     rs = rs_ratings(pd.DataFrame({s: b["close"] for s, b in stocks.items()}))
     rsl = {s: rs_line(b["close"], bars[idx_syms[0]]["close"]) for s, b in stocks.items()}
@@ -290,10 +302,17 @@ def daily_check(as_of: date | None = None, demo: bool = False) -> dict:
         syms |= set(watch.query("tier in ['A','B'] and timing in ['near_pivot','building']")["symbol"])
     bars = _load_prices(provider, as_of, sorted(syms) or ["SPY"])
     idx_syms = [s for s in P("implementation", "market", "index_symbols", default=["SPY"]) if s in bars]
-    market = compute_market_timeline({s: bars[s] for s in idx_syms})
     last_day = bars[idx_syms[0]].index[-1]
+    # Marktrichtung mit Börsenvolumen (M1): vom heutigen Screen gespeichert; fehlt der heutige Tag (Screen
+    # ausgefallen), mit ETF-Volumen rechnen und das im Journal vermerken.
+    saved = {} if demo else store.load_market_indexes()
+    fallback = not saved or any(df.index[-1] < last_day for df in saved.values())
+    market = compute_market_timeline(direction_indexes(bars) if fallback else saved)
     summary = market.summary(last_day)
     out = {"market": summary, "mode": mode, "events": []}
+    if fallback and not demo:
+        out["events"].append({"type": "market_volume_fallback", "symbol": "-",
+                              "note": "kein Screen von heute: Marktrichtung mit ETF-Volumen statt Börsenvolumen"})
     if last_day.date() != as_of:
         # Feiertag/Wochenende: keine Orders, sonst würden Aktionen vom letzten Handelstag wiederholt
         out["note"] = f"kein Handelstag (letzte Kurse vom {last_day.date()})"
@@ -304,7 +323,7 @@ def daily_check(as_of: date | None = None, demo: bool = False) -> dict:
     rs_last = None if demo else store.load_latest_rs(as_of)
     rs_today = rs_last[1] if rs_last and (as_of - rs_last[0]).days <= 7 else None
     groups = {} if demo else store.load_latest_group_members(as_of)
-    out["events"] = manage_day(pf, broker, summary["state"], ind, watch, last_day, rs_today, groups)
+    out["events"] += manage_day(pf, broker, summary["state"], ind, watch, last_day, rs_today, groups)
     out["positions"] = {s: {"shares": p.shares, "entry": round(p.entry_price, 2), "stop": round(p.stop or 0, 2),
                             "since": p.entry_date.date().isoformat()} for s, p in pf.positions.items()}
     out["pending_buys"] = pf.pending_buys

@@ -28,7 +28,7 @@ import pandas as pd
 
 from canslim.backtest.simbroker import SimBroker
 from canslim.config import P
-from canslim.market.direction import compute_market_timeline
+from canslim.market.direction import compute_market_timeline, direction_indexes
 from canslim.screen.groups import group_table
 from canslim.screen.screener import FundamentalsFn, screen_universe
 from canslim.screen.technicals import add_indicators, rs_line, rs_ratings
@@ -122,7 +122,8 @@ def run_backtest(bars: dict[str, pd.DataFrame], cfg: BacktestConfig,
         log.warning("Weniger als %d Handelstage Index-Historie vor %s: Marktzustand startet in "
                     "'correction' und braucht erst einen FTD.", warmup, cfg.start.date())
     stocks = {s: b for s, b in bars.items() if s not in idx_syms}
-    market = compute_market_timeline({s: bars[s] for s in idx_syms})
+    # M1/M2: wie live – S&P 500 und Nasdaq mit dem Börsenvolumen aus der Kursablage (ohne Börsen: ETF-Volumen)
+    market = compute_market_timeline(direction_indexes(bars, exchanges))
     closes = pd.DataFrame({s: b["close"] for s, b in stocks.items()})
     if cfg.compact:
         closes = closes.astype("float32")

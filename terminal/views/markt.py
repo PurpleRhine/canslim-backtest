@@ -21,9 +21,9 @@ STATUS = {"OK": ("#2FD08B", "#1E5C43"), "BEOB": ("#FFB020", "#5A4410"), "WARN": 
 def render() -> None:
     tl, state, summary = common.page_top("markt")
     root = D.root()
-    idx = D.index_bars(root)
+    idx = D.direction_bars(root)            # M2: S&P 500 und Nasdaq, live mit Börsenvolumen (M1)
     if tl is None or not idx:
-        ui.html_panel("Marktzustand (M)", "", ui.empty("Keine Indexdaten (SPY/QQQ/DIA). Erst `canslim screen` bzw. "
+        ui.html_panel("Marktzustand (M)", "", ui.empty("Keine Indexdaten (SPY/QQQ). Erst `canslim screen` bzw. "
                                                         "`canslim market` laufen lassen (Demo: TERMINAL_DEMO=1)."))
         return
     P = D.params()
@@ -36,6 +36,9 @@ def render() -> None:
     ledgers = {s: A.day_ledger(b, decline, stall, window) for s, b in idx.items()}
 
     _tiles(tl, state, summary, idx, ledgers, window, count_stall, mp.get("distribution_sell_count", 5))
+    st.html(f'<div class="t-note" style="padding:2px 0">Marktrichtung aus {ui.esc(", ".join(idx))} · Volumen: '
+            f'{ui.esc(D.volume_source(root))} · Follow-Through Day ab +{ui.num(mp.get("ftd_min_gain_pct", 1.7), 2)} % '
+            f'(Regelwerk §12.1)</div>')
     sym = st.segmented_control("INDEX", list(idx), default="QQQ" if "QQQ" in idx else list(idx)[0], key="m_idx") \
         or list(idx)[0]
     _index_chart(sym, idx[sym], tl, ledgers[sym], count_stall)
@@ -78,7 +81,7 @@ def _tiles(tl, state, summary, idx, ledgers, window, count_stall, sell_count) ->
 
 
 def _index_chart(sym: str, b: pd.DataFrame, tl, led: pd.DataFrame, count_stall: bool) -> None:
-    title = {"QQQ": "Nasdaq-100 (QQQ-Proxy)", "SPY": "S&P 500 (SPY-Proxy)", "DIA": "Dow Jones (DIA-Proxy)"}.get(sym, sym)
+    title = {"QQQ": "Nasdaq (QQQ-Kurs)", "SPY": "S&P 500 (SPY-Kurs)", "DIA": "Dow Jones (DIA-Proxy)"}.get(sym, sym)
     with ui.panel("idx", f"{title} · Tageschart mit Distribution Days & Follow-Through", "6 Monate"):
         ma50, ma200 = b["close"].rolling(50).mean(), b["close"].rolling(200).mean()
         start = b.index[-1] - pd.DateOffset(months=6)
@@ -116,7 +119,8 @@ def _index_chart(sym: str, b: pd.DataFrame, tl, led: pd.DataFrame, count_stall: 
         f.add_bar(x=w.index, y=w["volume"], marker_color=colors, name="Volumen", showlegend=False,
                   hovertemplate="%{x|%d.%m.%Y}: %{y:,.0f}<extra>Volumen</extra>", row=2, col=1)
         f.update_xaxes(rangebreaks=[dict(bounds=["sat", "mon"])])
-        f.update_yaxes(title_text="VOL", row=2, col=1)
+        f.update_yaxes(title_text={"SPY": "VOL NYSE", "QQQ": "VOL NASDAQ"}.get(sym, "VOL")
+                       if "Börse" in D.volume_source(D.root()) else "VOL", row=2, col=1)
         st.plotly_chart(f, config=T.CONFIG, width="stretch", theme=None)
 
 

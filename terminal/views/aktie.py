@@ -25,6 +25,11 @@ CHECK_TEXT = {"U-universe": "Universum: Preis, Volumen, Historie", "C-02+": "Q-E
               "G-02_bottom": "Warnung: Gruppe in den schwächsten ~10 % (G-02)",
               "G-05": "Gruppenbestätigung: weitere Aktie der Gruppe mit RS ≥ 80"}
 WARN_TRUE = {"C-11_decel_warning", "G-02_bottom"}   # Warnungen: True ist schlecht
+# Über welchen Weg eine MUST-Regel erfüllt ist (F1/F2/F3, Regelwerk §4.2/§12.1)
+PATH_TEXT = {"rising": "EPS jedes Jahr gestiegen", "one_down_year": "1 Minusjahr in 5, danach Rekord (A-04)",
+             "turnaround": "Turnaround (A-09)", "ipo": "junge Firma: starke Quartale (A-10)",
+             "roe": "ROE ≥ 17 %", "negative_equity": "negatives Eigenkapital (Rückkäufe), Gewinn",
+             "pretax_margin": "starke Vorsteuermarge statt ROE"}
 RANGES = {"3M": 3, "6M": 6, "1J": 12}
 
 
@@ -113,7 +118,8 @@ def _title(root: str, sym: str, b: pd.DataFrame | None, row: dict | None) -> Non
         tier = row.get("tier")
         tc = "good" if tier in ("A", "B") else ""
         parts.append(f'<span class="pill {tc}">TIER {ui.esc(tier)}</span>')
-        timing = "BREAKOUT HEUTE" if row.get("breakout_today") else str(row.get("timing", "")).replace("_", " ").upper()
+        zl = A.zone_label(row)
+        timing = (zl[0] if zl else str(row.get("timing", "")).replace("_", " ").upper())
         d = row.get("pct_from_pivot")
         parts.append(f'<span class="pill {"good" if row.get("timing") == "near_pivot" else ""}">{ui.esc(timing)}'
                      f'{" · " + ui.pct(d) + " zum Pivot" if d is not None and pd.notna(d) else ""}</span>')
@@ -221,6 +227,7 @@ def _plan(b: pd.DataFrame, row: dict | None, acct, state) -> None:
                                                 f"{ui.num(p['zone'][0])} – {ui.num(p['zone'][1])}", ""),
             ("Volumen heute", f"{ui.pct(vol, 0)} (min. +{min_vol} %)", "up" if pd.notna(vol) and vol >= min_vol else "dn"),
             ("Markt", "Aufwärtstrend ✓" if ok_m else "keine Neukäufe ✕ (BUY-01)", "up" if ok_m else "dn"),
+            ("Kaufzone (E1)", _zone_text(row, P), "up" if A.zone_label(row) else "mut"),
             ("Kauf zur nächsten Eröffnung", f"Limit {ui.num(p['zone'][1])}", ""),
             (f"Erstkauf ({ui.num(p['first_pct'], 0)} %, max. {p['n_max']} Pos.)",
              f"{p['tranche_qty']} Stk · {ui.usd(p['tranche_usd'])}", ""),
@@ -233,6 +240,14 @@ def _plan(b: pd.DataFrame, row: dict | None, acct, state) -> None:
              f"≥ {ui.num(p['targets'][0], 1)}", "blu")]
     note = "" if acct else '<div class="t-note" style="padding:6px 12px 10px">Ohne Kontoverbindung mit $100.000 Equity gerechnet.</div>'
     ui.html_panel("Kaufplan", "Regeln BUY-02…07, LOSS-01 · nur Anzeige", ui.kv(rows) + note)
+
+
+def _zone_text(row: dict | None, P: dict) -> str:
+    days = P.get("implementation", {}).get("entry", {}).get("buy_zone_days", 1)
+    ago = (row or {}).get("buy_zone_days_ago")
+    if ago is not None and pd.notna(ago):
+        return "Breakout heute" if int(ago) == 0 else f"Breakout vor {int(ago)} Tagen, noch kaufbar"
+    return f"kein Breakout in den letzten {days} Tagen"
 
 
 def _claude(row: dict | None) -> None:
@@ -331,6 +346,12 @@ def _checks(row: dict | None) -> None:
         else:
             g, c = ui.rule_glyph(v)
             c = {"r1": "up", "r0": "dn", "rn": "mut"}[c]
+        fm = row.get("fund_metrics") if isinstance(row.get("fund_metrics"), dict) else {}
+        path = {"A-01": fm.get("a01_path"), "A-05": fm.get("a05_path")}.get(k)
+        if k == "C-02" and fm.get("eps_q_turnaround"):
+            path = "turnaround"
+        if v and path and path not in ("rising", "roe"):
+            text = f"erfüllt über: {PATH_TEXT.get(path, path)}"
         items.append(f'<li style="display:grid;grid-template-columns:18px 76px minmax(0,1fr);gap:6px;padding:4px 12px">'
                      f'<span class="{c}">{g}</span><span class="mut">{ui.esc(k)}</span>'
                      f'<span style="white-space:normal" title="{ui.esc(texts.get(rid, ""))}">{ui.esc(text[:90])}</span></li>')

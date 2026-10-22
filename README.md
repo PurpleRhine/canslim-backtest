@@ -57,12 +57,16 @@ Abstand zum Pivot …), Marktrichtung, Screening-Trichter, Fondsregeln, verpasst
 Auffälligkeiten. Der Bericht steht auch im Terminal (F6). Laufzeit über ~9 Jahre: einige Stunden, Speicher ~1–2 GB.
 Bekannte Verzerrung: Alpaca liefert nur heute aktive Aktien (Survivorship Bias).
 
+**Varianten vergleichen:** `--set pfad=wert` ändert Parameter nur für einen Lauf (params.yaml bleibt), z. B.
+`canslim backtest --name ftd125 --set implementation.market.ftd_min_gain_pct=1.25`. `deploy/backtest_varianten.sh`
+rechnet die Vergleichsläufe v2a–v2d nacheinander; das Terminal (F6) zeigt alle Läufe nebeneinander und den Bericht je Lauf.
+
 ## Betrieb auf Hetzner
 
 `deploy/setup_hetzner.sh` richtet einen frischen Ubuntu-Server ein (Firewall, Tailscale, venv, systemd-Timer):
 
-- `canslim-screen.timer`: Mo + Do 20:10 New-York-Zeit (voller Screen)
-- `canslim-daily.timer`: Mo–Fr 20:40 New-York-Zeit (Marktzustand, Positionen, Breakouts – ohne Claude)
+- `canslim-screen.timer`: Mo–Fr 20:10 New-York-Zeit (voller Screen; speichert auch das Börsenvolumen für die Marktrichtung)
+- `canslim-daily.timer`: Mo–Fr 21:30 New-York-Zeit (Marktzustand, Positionen, Käufe in der Kaufzone – ohne Claude)
 - Beide nach 20:00 New York: Alpacas Tagesvolumen enthält die Nachbörse, erst dann ist der Tag vollständig (Regelwerk §12).
 - `canslim-dashboard.service`: Streamlit, nur über die Tailscale-IP erreichbar
 
