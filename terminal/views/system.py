@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
 
 from terminal import analytics as A
 from terminal import data as D
@@ -81,7 +82,12 @@ def _report(bt) -> None:
             return
         with st.expander("Bericht anzeigen (Ergebnis, Regeln, Schwellen, verpasste Gewinner, Auffälligkeiten)"):
             st.markdown(bt["report"])
-        if bt.get("diagnose"):
+        if bt.get("diagnose_html"):
+            with st.expander("Diagnose anzeigen (Grafiken mit Erklärungen: Auswahl, Ausstieg, Einstieg, Gewinner)"):
+                st.download_button("Diagnose als HTML herunterladen (im Browser drucken → PDF)", bt["diagnose_html"],
+                                   file_name=f"{bt['stem']}.diagnose.html", mime="text/html")
+                components.html(bt["diagnose_html"], height=1400, scrolling=True)
+        elif bt.get("diagnose"):
             with st.expander("Diagnose anzeigen (Watchlist halten, Kurs nach Verkauf, Einstiegs-Varianten, Gewinner)"):
                 st.markdown(bt["diagnose"])
         else:

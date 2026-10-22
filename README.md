@@ -67,7 +67,8 @@ Rechnet aus einem gespeicherten Backtest (`data/runs/<name>.*` plus `data/bars`)
 ohne Regeln zu ändern: **A** Watchlist ohne Verkaufsregeln 3/6/12 Monate gehalten vs. alle RS ≥ 80 und SPY (nach Jahr
 und Marktzustand), **B** Kurs in den 6 Monaten nach jedem Verkauf je Regel, **C** Einstiegs-Varianten (sofort, erster
 Schluss über Pivot, Pivot-Kreuzung ohne Volumen, Buchregel), **D** wie die großen Gewinner über das Pivot liefen.
-Ergebnis: `data/runs/<name>.diagnose.md/.json`, im Terminal F6 unter „Diagnose anzeigen“. Achtung Survivorship Bias:
+Ergebnis: `data/runs/<name>.diagnose.html` (Grafiken mit Erklärungen, ohne Internet lesbar, im Browser als PDF
+druckbar) sowie `.md/.json`; im Terminal F6 unter „Diagnose anzeigen“ mit Download-Knopf. Achtung Survivorship Bias:
 „einfach halten“ wirkt zu gut, weil Pleiten in den Kursdaten fehlen.
 
 ```bash
