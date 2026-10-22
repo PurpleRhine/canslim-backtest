@@ -48,17 +48,24 @@ def render() -> None:
 
 def _compare(root: str, stems: list[str]) -> None:
     """Vergleich aller Backtest-Läufe (Varianten mit --set): Kennzahlen aus <name>.summary.json."""
+    def f(x):                                # ältere Läufe: Zahlen teils als Text gespeichert ("14.9")
+        try:
+            return float(x)
+        except (TypeError, ValueError):
+            return None
+
     rows = []
     for s in stems:
         sm = D.backtest_summary(root, s)
         if not sm:
             continue
         st_, spy, tr, meta = sm.get("strategy", {}), sm.get("spy", {}), sm.get("trades", {}) or {}, sm.get("meta", {})
+        st_, spy, tr = ({k: f(v) for k, v in d.items()} for d in (st_, spy, tr))
         changes = ", ".join(o.split(".")[-1] for o in meta.get("overrides", [])) or "–"
         rows.append([(ui.esc(s), ""), (f"{meta.get('start', '–')} – {meta.get('end', '–')}", "mut"),
                      (ui.pct(st_.get("cagr_pct")), ui.cls(st_.get("cagr_pct"))), ui.pct(spy.get("cagr_pct")),
                      (ui.pct(st_.get("max_dd_pct")), "dn"), ui.num(tr.get("n"), 0), ui.pct(tr.get("hit_pct"), 0, False),
-                     ui.num(tr.get("win_loss_ratio"), 1), ui.pct(sm.get("invested_avg_pct"), 0, False),
+                     ui.num(tr.get("win_loss_ratio"), 1), ui.pct(f(sm.get("invested_avg_pct")), 0, False),
                      (ui.esc(str(meta.get("screen_days", "–"))), "mut"), (ui.esc(changes), "mut")])
     if not rows:
         return

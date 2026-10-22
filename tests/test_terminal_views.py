@@ -82,3 +82,19 @@ def test_terminal_writes_only_into_its_cache(demo_dir, monkeypatch):
         _run(view, monkeypatch, demo_dir, demo=True)
     after = {p: p.stat().st_mtime for p in demo_dir.rglob("*") if p.is_file() and "terminal_cache" not in p.parts}
     assert before == after
+
+
+def test_backtest_comparison_tolerates_numbers_stored_as_text(tmp_path, monkeypatch):
+    """Server-Fehler 10/2026: summary.json mit float32-Werten als Text ("14.9") brachte F6 zum Absturz."""
+    d = tmp_path / "data"
+    (d / "runs").mkdir(parents=True)
+    eq = pd.Series([100_000.0, 101_000.0], index=pd.to_datetime(["2024-01-02", "2024-01-03"]), name="equity")
+    for name, spy_cagr in (("v1", "14.9"), ("v2", 14.9)):
+        eq.to_frame().to_parquet(d / "runs" / f"{name}.equity.parquet")
+        pd.DataFrame(columns=["symbol", "entry_date", "exit_date", "avg_entry", "exit_price", "shares",
+                              "reason_out", "return_pct"]).to_parquet(d / "runs" / f"{name}.trades.parquet")
+        (d / "runs" / f"{name}.summary.json").write_text(json.dumps({
+            "strategy": {"cagr_pct": "-1.03", "max_dd_pct": -27.4}, "spy": {"cagr_pct": spy_cagr},
+            "trades": {"n": 75, "hit_pct": "18.7"}, "invested_avg_pct": "12.0", "meta": {"overrides": []}}))
+    html = _run("system", monkeypatch, d, demo=False)
+    assert "Backtest-Vergleich" in html and "14,9 %" in html
