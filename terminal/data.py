@@ -122,6 +122,8 @@ def load_backtest(root_dir: str, stem: str) -> dict:
     out["report"] = rep.read_text(encoding="utf-8") if rep.exists() else None
     dg = d / f"{stem}.diagnose.md"                    # Diagnose ohne Verkaufsregeln (canslim report <name>)
     out["diagnose"] = dg.read_text(encoding="utf-8") if dg.exists() else None
+    dh = d / f"{stem}.diagnose.html"                  # dieselbe Diagnose als Seite mit Grafiken
+    out["diagnose_html"] = dh.read_text(encoding="utf-8") if dh.exists() else None
     return out
 
 

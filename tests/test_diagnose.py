@@ -1,6 +1,7 @@
 """Diagnose eines gespeicherten Backtests (canslim report <name>)."""
 
 import json
+import re
 
 import numpy as np
 import pandas as pd
@@ -47,4 +48,16 @@ def test_report_command_writes_diagnosis_files(tmp_path, monkeypatch):
     for section in ("## A. Auswahl", "## B. Ausstieg", "## C. Einstieg", "## D. Große Gewinner", "Survivorship"):
         assert section in text
     js = json.loads((tmp_path / "runs" / "bt.diagnose.json").read_text())
-    assert js["name"] == "bt" and "entry_variants" in js
+    assert js["name"] == "bt" and {"A", "B", "C", "D", "run"} <= set(js)
+    html = (tmp_path / "runs" / "bt.diagnose.html").read_text()
+    for part in ("<!doctype html>", "Das Wichtigste in Kürze", "A. Wie gut ist die Auswahl?", "B. Verkaufen wir zu früh?",
+                 "C. Kaufen wir zum richtigen Zeitpunkt?", "D. Warum kaufen wir", "Survivorship"):
+        assert part in html, part
+    assert not re.search(r"\bnan\b", html, re.I)
+
+
+def test_exit_labels_use_the_rule_prefix():
+    from canslim.backtest.diagnose import exit_label
+
+    assert exit_label("LOSS-01_stop_intraday") == "Stop-Loss (Verlustgrenze) (LOSS-01)"
+    assert exit_label("unbekannt_x") == "unbekannt_x"
