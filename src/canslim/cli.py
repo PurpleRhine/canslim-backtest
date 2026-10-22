@@ -7,6 +7,7 @@
     canslim check-bars [--symbols SPY,QQQ,AAPL] [--days 5]   (Alpaca-Tageskerzen vs. Minutenbalken)
     canslim resume                                           (Kill-Switch C3 aufheben, Höchststand neu ab heute)
     canslim history --start 2016-01-01                       (Kurshistorie für den Backtest laden)
+    canslim report v2c_alles                                 (Diagnose eines gespeicherten Backtests)
 """
 
 from __future__ import annotations
@@ -34,6 +35,8 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("resume", help="Kill-Switch (C3) aufheben; der Höchststand wird beim nächsten Lauf neu gesetzt")
     hi = sub.add_parser("history", help="Kurshistorie für den Backtest laden (Alpaca, ab --start)")
     hi.add_argument("--start", default="2016-01-01")
+    rp = sub.add_parser("report", help="Diagnose eines gespeicherten Backtests (data/runs/<name>.*), ohne neuen Lauf")
+    rp.add_argument("name")
     for name in ("screen", "daily", "market", "backtest"):
         p = sub.add_parser(name)
         p.add_argument("--demo", action="store_true", help="synthetische Daten, keine Keys nötig")
@@ -86,6 +89,11 @@ def main(argv: list[str] | None = None) -> None:
         from canslim.pipeline.runs import load_history
 
         print(json.dumps(load_history(date.fromisoformat(args.start)), indent=2))
+
+    elif args.cmd == "report":
+        from canslim.backtest.diagnose import save_diagnosis
+
+        print(f"Diagnose: {save_diagnosis(args.name)}")
 
     elif args.cmd == "resume":
         from canslim.data import store

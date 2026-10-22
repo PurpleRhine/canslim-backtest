@@ -120,6 +120,8 @@ def load_backtest(root_dir: str, stem: str) -> dict:
     out["stats"] = json.loads(st_f.read_text()) if st_f.exists() else {}
     rep = d / f"{stem}.report.md"                     # Diagnose-Bericht (canslim backtest)
     out["report"] = rep.read_text(encoding="utf-8") if rep.exists() else None
+    dg = d / f"{stem}.diagnose.md"                    # Diagnose ohne Verkaufsregeln (canslim report <name>)
+    out["diagnose"] = dg.read_text(encoding="utf-8") if dg.exists() else None
     return out
 
 
