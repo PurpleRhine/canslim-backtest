@@ -84,3 +84,29 @@ def test_load_history_syncs_sec_filers_in_batches(tmp_path, monkeypatch):
     out = runs.load_history(pd.Timestamp("2016-01-04").date(), pd.Timestamp("2016-02-01").date(), batch=2)
     assert sorted(sum(calls, [])) == ["AAA", "BBB", "DIA", "QQQ", "SPY"]     # ETFs aus der SEC-Liste fallen weg
     assert all(len(c) <= 2 for c in calls) and out["symbols"] == 5 and out["first_year_counts"] == {2016: 5}
+
+
+def test_backtest_pauses_while_live_jobs_run(monkeypatch):
+    from canslim.backtest import engine
+
+    calls = iter([["canslim-screen.service"], ["canslim-screen.service"], []])
+    sleeps = []
+    monkeypatch.setattr(engine, "_busy_units", lambda units: next(calls))
+    monkeypatch.setattr(engine.time, "sleep", sleeps.append)
+    monkeypatch.delenv("CANSLIM_YIELD_UNITS", raising=False)
+    engine.yield_to_live_jobs()
+    assert not sleeps                                        # ohne Umgebungsvariable: nie pausieren
+    monkeypatch.setenv("CANSLIM_YIELD_UNITS", "canslim-screen.service")
+    engine.yield_to_live_jobs(poll_s=1)
+    assert sleeps == [1]                                     # wartet, bis der Dienst fertig ist
+
+
+def test_compact_screen_keeps_what_the_report_needs():
+    from canslim.backtest.engine import compact_screen
+
+    df = pd.DataFrame([{"symbol": "A", "tier": "A", "timing": "near_pivot", "pivot": 10.0, "checks": {"C-02": True},
+                        "warnings": ["x"], "must_failed": [], "must_missing": [],
+                        "fund_metrics": {"eps_q_growth_last": 30.0, "a01_path": "rising", "raw": [1] * 100}}])
+    out = compact_screen(df)
+    assert "checks" not in out and "warnings" not in out and out.loc[0, "pivot"] == 10.0
+    assert out.loc[0, "fund_metrics"] == {"eps_q_growth_last": 30.0, "a01_path": "rising"}
