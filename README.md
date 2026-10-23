@@ -69,10 +69,11 @@ abschaltbar (V4), Cash-Quote in der Korrektur abschaltbar (V5), Kill-Switch hebt
 Standard in `params.yaml` bleibt das Buch; die Varianten laufen über `--set`:
 
 ```bash
-systemd-run --unit canslim-v3 --uid=canslim --working-directory=/opt/canslim-system sh deploy/backtest_v3.sh
+systemd-run --unit canslim-v3 -p OOMPolicy=continue --uid=canslim --working-directory=/opt/canslim-system sh deploy/backtest_v3.sh
 ```
 
-Jeder Bericht vergleicht jetzt auch die Zeiträume bis 2021 und ab 2022 (Gegenprobe gegen Überanpassung).
+Jeder Bericht vergleicht jetzt auch die Zeiträume bis 2021 und ab 2022 (Gegenprobe gegen Überanpassung). Das Skript
+ist fortsetzbar: fertige Läufe werden übersprungen, ein abgebrochener Lauf (z. B. Speichermangel) stoppt die übrigen nicht.
 
 ### Diagnose ohne neuen Lauf: `canslim report <name>`
 
