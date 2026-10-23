@@ -354,6 +354,9 @@ def exit_label(reason: str) -> str:
 def save_diagnosis(name: str) -> Path:
     from canslim.backtest.diagnose_html import render_html
 
+    from canslim.backtest.engine import yield_to_live_jobs
+
+    yield_to_live_jobs()                       # nicht gleichzeitig mit dem Live-Screen (RAM)
     d = compute_diagnosis(name)
     runs = data_dir() / "runs"
     (runs / f"{name}.diagnose.md").write_text(render_md(d), encoding="utf-8")
