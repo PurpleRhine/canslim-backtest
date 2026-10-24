@@ -196,6 +196,8 @@ def run_backtest(bars: dict[str, pd.DataFrame], cfg: BacktestConfig,
     if cfg.compact:
         closes = closes.astype("float32")
     rs = rs_ratings(closes)                                   # RS über ALLE Aktien (wie live)
+    if cfg.compact:
+        rs = rs.astype("float32")                             # Werte 1–99: float32 reicht
     del closes
     elig = eligible_symbols(stocks, cfg.start, cfg.end)
     log.info("Backtest %s – %s: %d Aktien, davon %d im Zeitraum handelbar", cfg.start.date(), cfg.end.date(),
@@ -204,9 +206,18 @@ def run_backtest(bars: dict[str, pd.DataFrame], cfg: BacktestConfig,
     for s in sorted(elig):
         i = add_indicators(stocks[s])
         ind[s] = i.astype({c: "float32" for c in i.columns if i[c].dtype == "float64"}) if cfg.compact else i
+    if cfg.compact:
+        # Die Indikator-Tabellen enthalten die Kursspalten schon: die Kurse der handelbaren Aktien auf dieselben
+        # Daten zeigen lassen (pandas Copy-on-Write, keine Kopie) statt sie doppelt im Speicher zu halten.
+        # Ändert bars des Aufrufers inhaltsgleich (Bericht liest dieselben Werte).
+        for s in elig:
+            cols = [c for c in stocks[s].columns if c in ind[s].columns]
+            if len(cols) == len(stocks[s].columns) and all(stocks[s][c].dtype == ind[s][c].dtype for c in cols):
+                stocks[s] = bars[s] = ind[s][cols]
+        _release_memory()
     ref_close = bars[idx_syms[0]]["close"]
     rsl = {s: rs_line(stocks[s]["close"], ref_close) for s in elig}
-    log.info("Indikatoren fertig nach %.0f s", time.time() - t0)
+    log.info("Indikatoren fertig nach %.0f s · RAM %.1f GB", time.time() - t0, rss_gb() or 0)
 
     dates = bars[idx_syms[0]].loc[cfg.start : cfg.end].index
     n_screens = sum(d.weekday() in cfg.screen_weekdays for d in dates)

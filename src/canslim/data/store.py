@@ -31,13 +31,18 @@ def load_bars(symbol: str) -> pd.DataFrame | None:
     return pd.read_parquet(f) if f.exists() else None
 
 
-def load_all_bars(symbols: list[str] | None = None) -> dict[str, pd.DataFrame]:
+def load_all_bars(symbols: list[str] | None = None, columns: list[str] | None = None,
+                  dtype: str | None = None) -> dict[str, pd.DataFrame]:
+    """columns: nur diese Spalten behalten (fehlende werden ausgelassen); dtype z. B. "float32" (Backtest)."""
     out: dict[str, pd.DataFrame] = {}
     files = sorted(_bars_dir().glob("*.parquet"))
     for f in files:
         sym = f.stem
         if symbols is None or sym in symbols:
-            out[sym] = pd.read_parquet(f)
+            df = pd.read_parquet(f)
+            if columns is not None:
+                df = df[[c for c in columns if c in df.columns]]
+            out[sym] = df.astype(dtype) if dtype else df
     return out
 
 
