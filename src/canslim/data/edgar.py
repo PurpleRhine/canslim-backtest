@@ -119,7 +119,8 @@ class EdgarClient:
 def facts_to_frame(facts: dict) -> pd.DataFrame:
     """Wandelt companyfacts-JSON in eine flache Tabelle um.
 
-    Spalten: metric, tag, start, end, days, value, filed, form, fy, fp
+    Spalten: metric, prio, start, end, days, value, filed (tag/form/fy/fp braucht danach niemand mehr – im Backtest
+    liegen Tausende dieser Tabellen gleichzeitig im Speicher)
     """
     # Erst alle Rohwerte sammeln, dann spaltenweise umwandeln: pd.to_datetime je Wert kostete
     # bei großen Firmen > 1 s und machte die SEC-Phase des Screens zum Engpass.
@@ -137,12 +138,10 @@ def facts_to_frame(facts: dict) -> pd.DataFrame:
     for c in ("start", "end", "filed"):
         df[c] = pd.to_datetime(df[c], format="%Y-%m-%d")
     df["value"] = df["value"].astype(float)
-    df["days"] = (df["end"] - df["start"]).dt.days
-    # Textspalten als Kategorien: im Backtest liegen Tausende dieser Tabellen gleichzeitig im Speicher
-    for c in ("metric", "tag", "form", "fp"):
-        df[c] = df[c].astype("category")
+    df["days"] = (df["end"] - df["start"]).dt.days.astype("float32")      # NaN bei Stichtagswerten
+    df["metric"] = df["metric"].astype("category")
     df["prio"] = df["prio"].astype("int8")
-    return df[["metric", "tag", "prio", "start", "end", "days", "value", "filed", "form", "fy", "fp"]]
+    return df[["metric", "prio", "start", "end", "days", "value", "filed"]].reset_index(drop=True)
 
 
 def _known_as_of(df: pd.DataFrame, as_of: pd.Timestamp | None) -> pd.DataFrame:

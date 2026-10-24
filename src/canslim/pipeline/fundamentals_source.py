@@ -21,7 +21,7 @@ class EdgarFundamentals:
         self._ciks = client.ticker_map()
         self._frames: dict[str, pd.DataFrame | None] = {}
         self._filed: dict[str, np.ndarray] = {}                      # Symbol -> sortierte Einreichungstage
-        self._cache: dict[tuple[str, int], FundamentalResult | None] = {}
+        self._cache: dict[str, tuple[int, FundamentalResult | None]] = {}   # Symbol -> (Berichtsstand, Ergebnis)
 
     def has_symbol(self, symbol: str) -> bool:
         """Firma reicht Berichte bei der SEC ein (ETFs und die meisten Fonds tun das nicht)."""
@@ -53,10 +53,12 @@ class EdgarFundamentals:
         try:
             if symbol not in filed:
                 filed[symbol] = np.sort(f["filed"].unique())
-            key = (symbol, int(np.searchsorted(filed[symbol], np.datetime64(pd.Timestamp(as_of)), side="right")))
-            if key not in cache:
-                cache[key] = self._evaluate(symbol, f, as_of)
-            return cache[key]
+            state = int(np.searchsorted(filed[symbol], np.datetime64(pd.Timestamp(as_of)), side="right"))
+            # nur der letzte Stand je Symbol: Backtest und Live laufen vorwärts, ältere Stände kommen nicht wieder
+            hit = cache.get(symbol)
+            if hit is None or hit[0] != state:
+                hit = cache[symbol] = (state, self._evaluate(symbol, f, as_of))
+            return hit[1]
         except Exception:  # noqa: BLE001 – ungewöhnliche XBRL-Daten einer Firma dürfen den Lauf nicht stoppen
             log.warning("EDGAR-Auswertung %s fehlgeschlagen -> C/A fehlen", symbol, exc_info=True)
             return None

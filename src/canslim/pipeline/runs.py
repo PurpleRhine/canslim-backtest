@@ -23,6 +23,8 @@ from canslim.screen.technicals import add_indicators, rs_line, rs_ratings
 from canslim.screen.universe import universe_filter
 
 log = logging.getLogger(__name__)
+
+BAR_COLUMNS = ["open", "high", "low", "close", "volume", "close_raw", "volume_raw"]   # Backtest: Rest wird nicht geladen
 LOOKBACK_DAYS = 600  # genug für 52W-Hoch, 200-Tage-Linie, 65-Wochen-Base
 
 
@@ -144,8 +146,9 @@ def run_backtest_with_report(start: str | None = None, end: str | None = None, d
     if demo:
         bars = SyntheticPriceProvider(n_symbols=60, days=900).get_bars()
     else:
-        # float32: halber Speicher bei ~10 Jahren × einigen tausend Aktien (Kurse brauchen keine 15 Stellen)
-        bars = {s: b.astype("float32") for s, b in store.load_all_bars().items()}
+        # float32: halber Speicher bei ~10 Jahren × einigen tausend Aktien (Kurse brauchen keine 15 Stellen);
+        # nur die Spalten, die Indikatoren, Screen und Bericht brauchen (ohne trade_count, vwap)
+        bars = store.load_all_bars(columns=BAR_COLUMNS, dtype="float32")
         if not bars or "SPY" not in bars:
             raise SystemExit("Keine lokalen Kursdaten (mit SPY). Erst 'canslim history --start 2016-01-01' laufen lassen.")
     spy = bars["SPY"].index
