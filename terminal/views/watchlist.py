@@ -190,7 +190,10 @@ def _help() -> str:
         ("Watchlist", "Tier A/B (alle MUST-Regeln erfüllt), Kurs nahe am Pivot oder Basis im Aufbau", ""),
         ("Rang", f"Reihenfolge, in der der Fonds kauft: Tier A vor B, dann RS, dann Gruppenrang. "
                  f"Mit {TOP} Plätzen kommen meist nur die ersten Ränge ins Depot", ""),
-        ("Woche", "jede Aktie einmal, mit den Werten vom ersten Screen der Woche; neu gerankt", ""),
+        ("Kein Blick in die Zukunft", "die Reihenfolge kommt nur aus Daten bis zum Screen-Tag (Tier, RS, "
+                                      "Gruppenrang); die Rendite-Spalten werden danach nur angezeigt, nie sortiert", "up"),
+        ("Woche", "jede Aktie einmal, mit den Werten vom ersten Screen der Woche; neu gerankt. Eine erst am Donnerstag "
+                  "aufgenommene Aktie stand am Montag noch nicht zur Wahl – die echte Kaufreihenfolge zeigt „Tag“", ""),
         ("1 M … 5 J, bis heute", "Kauf zur Eröffnung nach dem Screen, ohne Stop und ohne Verkaufsregel gehalten; "
                                   "leer, solange der Zeitraum noch nicht vorbei ist", ""),
         ("Rangkorrelation", "positiv: bessere Ränge liefen besser; nahe 0: der Rang sagt nichts über das Ergebnis", ""),
