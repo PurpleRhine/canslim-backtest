@@ -372,3 +372,26 @@ def test_spy_until_today():
     closes = pd.DataFrame({"AAA": np.linspace(10, 20, 50), "SPY": np.linspace(100, 150, 50)}, index=idx)
     out = A.add_forward_returns(pd.DataFrame({"date": [idx[0]], "symbol": ["AAA"]}), closes, closes).iloc[0]
     assert out["spy_heute"] == pytest.approx((150 / closes["SPY"].iloc[1] - 1) * 100)
+
+
+def test_watchlist_order_uses_no_future_prices():
+    """Kein Lookahead: Der Rang kommt nur aus dem Screen des Tages (Tier, RS, Gruppenrang). Spätere Kurse
+    ändern die Rendite-Spalten, aber nie die Reihenfolge – weder am Tag noch in der Woche."""
+    scr = _screens()
+    idx = pd.bdate_range("2024-01-01", periods=400)
+    rng = np.random.default_rng(1)
+    syms = ["AAA", "BBB", "CCC", "DDD", "SPY"]
+    base = pd.DataFrame({s: 50 * np.exp(np.cumsum(rng.normal(0, 0.02, 400))) for s in syms}, index=idx)
+    future = base.copy()
+    later = future.index > pd.Timestamp("2024-01-11")
+    future.loc[later, "CCC"] *= 0.1                                      # Rang 1 bricht danach ein …
+    future.loc[later, "DDD"] *= 10                                       # … der letzte Rang verzehnfacht sich
+    orders = []
+    for closes in (base, future):
+        w = A.add_forward_returns(A.watchlist_ranked(scr), closes, closes)
+        orders.append((w[["date", "symbol", "rank"]].values.tolist(),
+                       A.watchlist_period(w, "2024-01-08", "2024-01-14")["symbol"].tolist()))
+    assert orders[0] == orders[1]
+    w = A.add_forward_returns(A.watchlist_ranked(scr), future, future)
+    wk = A.watchlist_period(w, "2024-01-08", "2024-01-14")
+    assert wk["symbol"].tolist()[0] == "CCC" and wk.set_index("symbol").loc["CCC", "ret_6M"] < -80
