@@ -272,6 +272,12 @@ implementation:
                                            # Korrektur). false = immer der normale Stop (LOSS-01, 8 %)
     profit_target: true                    # V4: PROFIT-01 (+20 % Gewinnziel). false = Gewinner laufen lassen bis
                                            # Breakeven-Stop, 10-Wochen-Linie oder Climax-Signal
+    stop_loss_pct: null                    # V7: eigener Stop-Abstand in % unter Kaufkurs (null = Buch LOSS-01, 8 %)
+    max_hold_weeks: null                   # V8: Zeit-Ausstieg nach N Wochen (TIME-01); null = ohne
+    long_trail_after_gain_pct: null        # V9: ab diesem Höchstgewinn (z. B. 50) statt der 10-Wochen-Regeln
+    long_trail_weeks: 30                   #     (BRK-05/06) erst ein Wochenschluss unter der 30-Wochen-Linie
+    exit_mode: rules                       # V10: rules = alle Verkaufsregeln; time_only = nur Stop und Zeit-Ausstieg
+                                           #      (Vergleich "Watchlist kaufen und N Wochen halten")
   portfolio:                               # Fondsregeln (Regelwerk §12.1 „Portfolio“); Prozent = Anteil am Gesamtkapital (Equity)
     first_buy_pct: 20                      # A1: Erstkauf 20 % beim Breakout
     min_buy_pct: 7                         # A1: weniger freies Geld als 7 % -> kein Kauf (keine Mini-Positionen)

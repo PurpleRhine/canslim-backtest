@@ -15,6 +15,8 @@ Implementiert in v0.1:
     BRK-04    200-Tage-Linie dreht nach langem Anstieg nach unten
     BRK-06    Wochenschluss unter 10-Wochen-Linie bei überdurchschnittlichem Volumen
     BRK-05    8+ Wochen unter 10-Wochen-Linie
+    Schalter (implementation.exit, Regelwerk §12.1): V7 eigener Stop-Abstand, V8 Zeit-Ausstieg (TIME-01),
+              V9 große Gewinner erst unter der 30-Wochen-Linie (BRK-30W), V10 Vergleichsmodus "nur halten"
     Warnungen: SELL-01 größter Tagesanstieg, SELL-02 größtes Volumen seit Kauf, SELL-10 >= 70 % über der
               200-Tage-Linie, WEAK-05 >= 12 % unter dem Hoch seit Kauf
     BUY-07    Pyramiding-Trigger (+2-3 %), jeder Nachkauf kleiner (Größen: implementation.portfolio)
@@ -48,7 +50,8 @@ class Position:
 
 def initial_stop(entry_price: float, bear: bool = False) -> float:
     el = P("canslim_params", "exit_loss", default={})
-    pct = el.get("bear_market_max_loss_pct", 3) if bear else el.get("max_loss_pct", 8)
+    own = P("implementation", "exit", "stop_loss_pct", default=None)      # V7: eigener Stop-Abstand
+    pct = el.get("bear_market_max_loss_pct", 3) if bear else (own if own else el.get("max_loss_pct", 8))
     return round(entry_price * (1 - pct / 100), 4)
 
 
@@ -172,6 +175,11 @@ def evaluate_exit(pos: Position, daily: pd.DataFrame, weekly: pd.DataFrame | Non
     # Erst gegen den Stop prüfen, der HEUTE aktiv war; danach ggf. für morgen anheben.
     if low <= pos.stop:
         return ("LOSS-01_stop" if pos.stop < pos.entry_price else "LOSS-10_breakeven"), warnings
+    max_weeks = ix.get("max_hold_weeks")                                     # V8: Zeit-Ausstieg
+    if max_weeks and weeks_held >= max_weeks:
+        return "TIME-01_max_hold", warnings
+    if ix.get("exit_mode", "rules") == "time_only":                          # V10: Vergleich "nur halten"
+        return None, warnings
     if max_gain >= el.get("breakeven_rule_trigger_gain_pct", 15):
         pos.stop = max(pos.stop, pos.entry_price)          # LOSS-10 (gilt ab morgen)
     tight = tight_stop_pct(market_state) if tighten else None
@@ -220,6 +228,13 @@ def evaluate_exit(pos: Position, daily: pd.DataFrame, weekly: pd.DataFrame | Non
     if (1 - close / pos.max_close) * 100 >= xs.get("decline_from_peak_sell_pct", [12])[0]:
         warnings.append("WEAK-05_decline_from_peak")
     weekly = done_weeks
+    long_after = ix.get("long_trail_after_gain_pct")                         # V9: große Gewinner länger halten
+    if long_after is not None and max_gain >= long_after and weekly is not None and not in_hold:
+        n30 = int(ix.get("long_trail_weeks", 30))
+        ma30 = weekly["close"].rolling(n30, min_periods=n30).mean()
+        if len(weekly) and pd.notna(ma30.iloc[-1]) and weekly["close"].iloc[-1] < ma30.iloc[-1]:
+            return "BRK-30W_close_below_30w", warnings
+        return None, warnings                                                # 10-Wochen-Regeln gelten nicht mehr
     if weekly is not None and len(weekly) >= 11 and not in_hold:
         wk = weekly.iloc[-1]
         if pd.notna(wk.get("sma10w")) and wk["close"] < wk["sma10w"] and wk["volume"] > wk["avg_vol10w"]:
