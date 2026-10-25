@@ -271,3 +271,67 @@ def test_llm_review_and_cost_helpers():
     cost, n = A.llm_cost_month(usage, pd.Timestamp("2026-10-21"))
     assert cost == pytest.approx(0.20) and n == 12
     assert A.llm_cost_month([], pd.Timestamp("2026-10-21")) == (None, 0)
+
+
+# --------------------------------------------------------------------------- F7 Watchlist-Historie
+def _screens():
+    d1, d2 = pd.Timestamp("2024-01-08"), pd.Timestamp("2024-01-11")
+    rows = [  # (Tag, Aktie, Tier, Timing, RS, Gruppenrang)
+        (d1, "BBB", "B", "near_pivot", 99, 1), (d1, "AAA", "A", "building", 85, 5), (d1, "CCC", "A", "near_pivot", 95, 9),
+        (d1, "ZZZ", "C", "near_pivot", 99, 1),                # Tier C: nicht auf der Watchlist
+        (d1, "YYY", "A", "no_base", 99, 1),                   # keine Basis: nicht auf der Watchlist
+        (d2, "AAA", "A", "near_pivot", 86, 5), (d2, "DDD", "B", "building", 90, 2)]
+    return pd.DataFrame([{"date": d, "symbol": s, "tier": t, "timing": tm, "rs_rating": rs, "group_rank": g}
+                         for d, s, t, tm, rs, g in rows])
+
+
+def test_watchlist_rank_follows_the_fund_buy_order():
+    w = A.watchlist_ranked(_screens())
+    d1 = w[w["date"] == "2024-01-08"].set_index("symbol")
+    assert list(d1.sort_values("rank").index) == ["CCC", "AAA", "BBB"]   # Tier A vor B, dann RS
+    assert set(d1["list_size"]) == {3} and "ZZZ" not in w["symbol"].values and "YYY" not in w["symbol"].values
+
+
+def test_week_takes_first_screen_per_stock_and_reranks():
+    w = A.watchlist_ranked(_screens())
+    wk = A.watchlist_period(w, "2024-01-08", "2024-01-14")
+    assert list(wk["symbol"]) == ["CCC", "AAA", "BBB", "DDD"]
+    assert wk.set_index("symbol").loc["AAA", "screens"] == 2 and wk["rank"].tolist() == [1, 2, 3, 4]
+    assert A.watchlist_period(w, "2024-01-11", "2024-01-11")["symbol"].tolist() == ["AAA", "DDD"]
+
+
+def test_forward_returns_buy_next_open_and_compare_with_spy():
+    idx = pd.bdate_range("2024-01-01", periods=200)
+    closes = pd.DataFrame({"AAA": np.linspace(100, 199, 200), "SPY": np.full(200, 50.0)}, index=idx)
+    opens = closes - 1
+    w = pd.DataFrame({"date": [idx[4]], "symbol": ["AAA"]})
+    out = A.add_forward_returns(w, opens, closes).iloc[0]
+    entry = opens["AAA"].iloc[5]                                          # Eröffnung am Tag nach dem Screen
+    assert out["entry_date"] == idx[5]
+    assert out["ret_1M"] == pytest.approx((closes["AAA"].iloc[26] / entry - 1) * 100)
+    assert out["max_6M"] == pytest.approx((closes["AAA"].iloc[131] / entry - 1) * 100)
+    assert out["spy_6M"] == pytest.approx((50 / 49 - 1) * 100) and out["vs_spy_6M"] == pytest.approx(
+        out["ret_6M"] - out["spy_6M"])
+    late = A.add_forward_returns(pd.DataFrame({"date": [idx[150]], "symbol": ["AAA"]}), opens, closes).iloc[0]
+    assert np.isnan(late["ret_6M"]) and late["ret_1M"] == late["ret_1M"]   # 6 M noch nicht vorbei, 1 M schon
+
+
+def test_rank_quality_and_buckets():
+    rows = pd.DataFrame({"rank": range(1, 9), "symbol": list("ABCDEFGH"),
+                         "ret_6M": [30, 20, 10, 5, 0, -5, -10, np.nan], "spy_6M": 5.0,
+                         "max_6M": [60, 30, 20, 10, 5, 0, 0, np.nan]})
+    rows["vs_spy_6M"] = rows["ret_6M"] - rows["spy_6M"]
+    q = A.rank_quality(rows, top=5)
+    assert q["n"] == 7 and q["top_mean"] == 13 and q["rest_mean"] == -7.5 and q["corr"] == pytest.approx(1.0)
+    assert (q["best_symbol"], q["best_rank"]) == ("A", 1)
+    b = {x["label"]: x for x in A.rank_buckets(rows)}
+    assert b["Rang 1"]["mean"] == 30 and b["Rang 1"]["big"] == 100 and b["Rang 6–8"]["n"] == 2
+
+
+def test_iso_weeks_and_bought_flag():
+    wk = A.iso_weeks(pd.to_datetime(["2024-01-08", "2024-01-11", "2024-12-30", "2025-01-02"]))
+    assert wk[["year", "week", "screens"]].values.tolist() == [[2024, 2, 2], [2025, 1, 2]]   # ISO: 30.12.24 = KW 1/2025
+    assert wk["start"].iloc[1] == pd.Timestamp("2024-12-30")
+    w = pd.DataFrame({"symbol": ["AAA", "AAA", "BBB"], "date": pd.to_datetime(["2024-01-08", "2024-03-01", "2024-01-08"])})
+    t = pd.DataFrame({"symbol": ["AAA"], "entry_date": pd.to_datetime(["2024-01-09"])})
+    assert A.mark_bought(w, t)["bought"].tolist() == [True, False, False]

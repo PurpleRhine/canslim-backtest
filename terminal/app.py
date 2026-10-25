@@ -15,14 +15,15 @@ import streamlit as st  # noqa: E402
 
 from terminal import plotly_theme  # noqa: E402,F401  (registriert die Plotly-Vorlage)
 from terminal import ui  # noqa: E402
-from terminal.views import aktie, cockpit, journal, markt, screener, system  # noqa: E402
+from terminal.views import aktie, cockpit, journal, markt, screener, system, watchlist  # noqa: E402
 
 st.set_page_config(page_title="SlimShady Terminal", page_icon="▸", layout="wide",
                    initial_sidebar_state="collapsed")
 ui.inject_css()
 
 RENDER = {"cockpit": cockpit.render, "markt": markt.render, "screener": screener.render,
-          "aktie": aktie.render, "journal": journal.render, "system": system.render}
+          "aktie": aktie.render, "journal": journal.render, "system": system.render,
+          "watchlist": watchlist.render}
 pages = [st.Page(RENDER[path], title=f"{key} {name.title()}", url_path=path, default=(path == "cockpit"))
          for key, name, path in ui.VIEWS]
 nav = st.navigation(pages, position="hidden")

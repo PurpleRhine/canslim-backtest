@@ -162,7 +162,7 @@ Käufe nur im `confirmed_uptrend`, als Limit-Order bei Pivot + 5 %. Zustand in `
 ## Terminal (Kontrollsystem, nur lesend)
 
 `terminal/` ist ein interaktives Kontrollsystem nach `docs/terminal/SPEC.md` (Mockups in `docs/terminal/mockup/`):
-F1 Cockpit · F2 Markt · F3 Screener · F4 Aktie · F5 Journal · F6 System. Es **liest nur**: keine Orders,
+F1 Cockpit · F2 Markt · F3 Screener · F4 Aktie · F5 Journal · F6 System · F7 Watchlist. Es **liest nur**: keine Orders,
 keine Schreibzugriffe außer dem eigenen Cache `data/terminal_cache/`, Alpaca nur über `terminal/readonly_broker.py`.
 Der Test `tests/test_terminal_readonly.py` sichert das ab; die systemd-Unit macht `data/` zusätzlich schreibgeschützt.
 
@@ -174,7 +174,7 @@ TERMINAL_DEMO=1 streamlit run terminal/app.py                   # Demo-Daten
 TERMINAL_OFFLINE=1 streamlit run terminal/app.py                # ohne Alpaca-Verbindung
 ```
 
-Tasten F1–F6 wechseln die Ansicht; die Seite lädt alle 5 Minuten neu. Fehlt eine Datenquelle, zeigt das Panel
+Tasten F1–F7 wechseln die Ansicht; die Seite lädt alle 5 Minuten neu. Fehlt eine Datenquelle, zeigt das Panel
 einen Leerzustand („Alpaca nicht verbunden“, „Noch keine Trades“) statt eines Fehlers.
 
 **Auf dem Server** (nur über Tailscale, Port 8502):

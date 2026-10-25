@@ -150,6 +150,70 @@ def latest_backtest(root_dir: str) -> dict | None:
     return load_backtest(root_dir, by_mtime[-1])
 
 
+# --------------------------------------------------------------------------- F7 Watchlist-Historie
+SCREEN_READ_COLS = ["date", "symbol", "tier", "timing", "score", "rs_rating", "close", "pivot", "pct_from_pivot",
+                    "base_type", "base_weeks", "base_depth_pct", "group", "group_rank", "group_count", "eps_q", "sales_q"]
+
+
+def screen_stems(root_dir: str) -> list[str]:
+    """Backtests mit gespeicherten Screens (<name>.screens.parquet), neuester zuerst."""
+    d = Path(root_dir) / "runs"
+    if not d.exists():
+        return []
+    files = sorted(d.glob("*.screens.parquet"), key=lambda f: -f.stat().st_mtime)
+    return [f.name[: -len(".screens.parquet")] for f in files]
+
+
+def _open_close(root_dir: str, symbols) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Eröffnung und Schluss als breite Tabellen (float32, nur diese zwei Spalten: wenig RAM auf dem Server)."""
+    opens, closes = {}, {}
+    if is_demo():
+        src = _demo_bars("backtest")
+        for s in symbols:
+            if s in src:
+                opens[s], closes[s] = src[s]["open"], src[s]["close"]
+    else:
+        d = Path(root_dir) / "bars"
+        for s in symbols:
+            f = d / f"{s}.parquet"
+            if f.exists():
+                try:
+                    b = pd.read_parquet(f, columns=["open", "close"])
+                except (ValueError, OSError, KeyError):
+                    continue
+                opens[s], closes[s] = b["open"].astype("float32"), b["close"].astype("float32")
+    if not closes:
+        return pd.DataFrame(), pd.DataFrame()
+    return pd.DataFrame(opens).sort_index(), pd.DataFrame(closes).sort_index()
+
+
+@st.cache_data(ttl=3600, show_spinner="Watchlist-Historie wird geladen …", max_entries=2)
+def watchlist_history(root_dir: str, stem: str, mtime: float) -> dict:
+    """Alle Watchlist-Zeilen eines Backtests mit Rang, Kursentwicklung danach und Kauf im Lauf.
+    mtime: Änderungszeit der Screens-Datei (neuer Lauf -> neu laden)."""
+    d = Path(root_dir) / "runs"
+    try:
+        scr = pd.read_parquet(d / f"{stem}.screens.parquet")
+    except (ValueError, OSError):
+        return {"rows": pd.DataFrame(), "market": pd.Series(dtype=object)}
+    scr = scr[[c for c in SCREEN_READ_COLS if c in scr.columns]]
+    w = A.watchlist_ranked(scr)
+    if w.empty:
+        return {"rows": w, "market": pd.Series(dtype=object)}
+    opens, closes = _open_close(root_dir, sorted(set(w["symbol"]) | {"SPY"}))
+    w = A.add_forward_returns(w, opens, closes)
+    tr_f = d / f"{stem}.trades.parquet"
+    w = A.mark_bought(w, pd.read_parquet(tr_f) if tr_f.exists() else None)
+    cv_f = d / f"{stem}.curves.parquet"
+    market = pd.Series(dtype=object)
+    if cv_f.exists():
+        try:
+            market = pd.read_parquet(cv_f, columns=["market"])["market"].dropna()
+        except (ValueError, KeyError, OSError):
+            pass
+    return {"rows": w, "market": market}
+
+
 # --------------------------------------------------------------------------- JSON-Dateien des Kerns
 def read_jsonl(path: Path) -> list[dict]:
     if not path.exists():
