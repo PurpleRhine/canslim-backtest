@@ -75,6 +75,17 @@ systemd-run --unit canslim-v3 -p OOMPolicy=continue --uid=canslim --working-dire
 Jeder Bericht vergleicht jetzt auch die Zeiträume bis 2021 und ab 2022 (Gegenprobe gegen Überanpassung). Das Skript
 ist fortsetzbar: fertige Läufe werden übersprungen, ein abgebrochener Lauf (z. B. Speichermangel) stoppt die übrigen nicht.
 
+### Backtests v4: Strategie L (lange halten) und K (6–12 Monate)
+
+Beide: Watchlist direkt kaufen, in allen Marktzuständen, 5 Positionen à 20 % (fast immer voll investiert),
+Stop 20 % unter Kauf (V7). **L** ohne Gewinnziel, große Gewinner ab +50 % erst unter der 30-Wochen-Linie verkaufen
+(V9). **K** mit Gewinnziel +20 % (Buch) und Zeit-Ausstieg nach 26 bzw. 52 Wochen (V8). Messlatten: Watchlist kaufen
+und 26/52 Wochen stur halten (V10). Standard in `params.yaml` bleibt das Buch.
+
+```bash
+systemd-run --unit canslim-v4 -p OOMPolicy=continue --uid=canslim --working-directory=/opt/canslim-system sh deploy/backtest_v4.sh
+```
+
 ### Diagnose ohne neuen Lauf: `canslim report <name>`
 
 Rechnet aus einem gespeicherten Backtest (`data/runs/<name>.*` plus `data/bars`) nach, wo Rendite liegen bleibt –

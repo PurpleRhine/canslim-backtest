@@ -106,3 +106,66 @@ def test_kill_switch_resumes_after_market_weakness(pf_cfg):
     ev = manage_day(pf, b, "confirmed_uptrend", ind, w, DAYS[259])
     assert not pf.halted and pf.equity_peak == 100_000.0 and _buys(b)
     assert any(e["type"] == "kill_switch_resumed" for e in ev)
+
+
+def test_new_switches_default_to_the_book():
+    x = P("implementation", "exit")
+    assert x["stop_loss_pct"] is None and x["max_hold_weeks"] is None
+    assert x["long_trail_after_gain_pct"] is None and x["exit_mode"] == "rules"
+
+
+def test_own_stop_distance(exit_):
+    from canslim.trading.risk import initial_stop
+
+    assert initial_stop(100.0) == pytest.approx(92.0)
+    exit_("stop_loss_pct", 20)
+    assert initial_stop(100.0) == pytest.approx(80.0)
+    pos = Position("AAA", DAYS[250], 100.0, 100)
+    assert evaluate_exit(pos, _flat(85.0), market_state="confirmed_uptrend")[0] is None   # −15 %: noch drin
+    assert pos.stop == pytest.approx(80.0)
+
+
+def test_time_exit_after_n_weeks(exit_):
+    ind = _flat(105.0)
+    assert evaluate_exit(_held(weeks=30), ind)[0] is None
+    exit_("max_hold_weeks", 26)
+    assert evaluate_exit(_held(weeks=25), ind)[0] is None
+    assert evaluate_exit(_held(weeks=26), ind)[0] == "TIME-01_max_hold"
+
+
+def test_time_only_mode_ignores_all_other_sell_rules(exit_):
+    ind = _flat(125.0)                                                  # +25 %: Gewinnziel wäre erreicht
+    assert evaluate_exit(_held(weeks=6), ind)[0] == "PROFIT-01_target"
+    exit_("exit_mode", "time_only")
+    assert evaluate_exit(_held(weeks=6), ind)[0] is None
+    exit_("max_hold_weeks", 26)
+    assert evaluate_exit(_held(weeks=27), ind)[0] == "TIME-01_max_hold"
+
+
+def _winner_falling_below_10w():
+    """+100 % gelaufen, dann ein Wochenschluss unter der 10-Wochen-Linie mit Volumen, aber über der 30-Wochen-Linie."""
+    import numpy as np
+
+    c = list(np.linspace(100, 220, 230)) + [205] * 30          # zuletzt unter der 10-Wochen-Linie
+    v = [1e6] * 255 + [3e6] * 5                                # mit überdurchschnittlichem Volumen
+    from test_fund_rules import _ind
+
+    ind = _ind(c, v)
+    return ind, Position("AAA", ind.index[5], 100.0, 100, stop=100.0)
+
+
+def test_big_winners_get_the_30_week_line(exit_):
+    from canslim.screen.technicals import weekly
+
+    ind, pos = _winner_falling_below_10w()
+    wk = weekly(ind[["open", "high", "low", "close", "volume"]])
+    exit_("profit_target", False)
+    assert evaluate_exit(pos, ind, wk)[0] == "BRK-06_close_below_10w_on_volume"
+    exit_("long_trail_after_gain_pct", 50)
+    ind, pos = _winner_falling_below_10w()
+    assert evaluate_exit(pos, ind, wk)[0] is None                    # über der 30-Wochen-Linie: halten
+    ind2 = ind.copy()
+    ind2.loc[ind2.index[-6:], ["open", "high", "low", "close"]] = 120.0   # deutlich unter die 30-Wochen-Linie
+    wk2 = weekly(ind2[["open", "high", "low", "close", "volume"]])
+    pos.stop = 100.0
+    assert evaluate_exit(pos, ind2, wk2)[0] == "BRK-30W_close_below_30w"
