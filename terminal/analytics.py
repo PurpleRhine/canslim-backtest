@@ -872,7 +872,8 @@ def run_diff(prev: pd.DataFrame | None, cur: pd.DataFrame) -> dict:
 # --------------------------------------------------------------------------- F7 Watchlist-Historie
 WATCH_TIERS = ("A", "B")
 WATCH_TIMINGS = ("near_pivot", "building")
-WATCH_HORIZONS = {"1M": 21, "3M": 63, "6M": 126}       # Handelstage
+WATCH_HORIZONS = {"1M": 21, "3M": 63, "6M": 126, "1J": 252, "3J": 756, "5J": 1260}   # Handelstage
+MAX_WINDOW = 126                                        # "höchster Kurs" immer über 6 Monate
 RANK_BUCKETS = [(1, 1, "Rang 1"), (2, 2, "Rang 2"), (3, 3, "Rang 3"), (4, 5, "Rang 4–5"), (6, 8, "Rang 6–8"),
                 (9, 10_000, "Rang 9+")]
 BIG_GAIN_PCT = 50
@@ -898,8 +899,9 @@ def watchlist_ranked(screens: pd.DataFrame) -> pd.DataFrame:
 
 def add_forward_returns(w: pd.DataFrame, opens: pd.DataFrame, closes: pd.DataFrame,
                         horizons: dict[str, int] = WATCH_HORIZONS) -> pd.DataFrame:
-    """Kauf zur Eröffnung des Handelstags nach dem Screen, Rendite nach h Handelstagen (Schluss), höchster
-    Schluss in 6 Monaten und SPY im selben Zeitraum. opens/closes: breit (Index Tage, Spalten Symbole, mit SPY)."""
+    """Kauf zur Eröffnung des Handelstags nach dem Screen, Rendite nach h Handelstagen (Schluss; NaN, solange der
+    Zeitraum noch nicht vorbei ist), bis heute (letzter Schluss der Aktie), höchster Schluss in 6 Monaten und SPY im
+    selben Zeitraum. opens/closes: breit (Index Tage, Spalten Symbole, mit SPY)."""
     out = w.copy()
     if out.empty or closes.empty:
         return out
@@ -919,7 +921,7 @@ def add_forward_returns(w: pd.DataFrame, opens: pd.DataFrame, closes: pd.DataFra
     entry = np.array([entry_px(c, p) for c, p in zip(col, pos)])
     spy_entry = np.array([entry_px(spy, p) for p in pos]) if spy >= 0 else np.full(m, np.nan)
     out["entry_date"] = [idx[p] if p < n else pd.NaT for p in pos]
-    last = max(horizons.values())
+    last = MAX_WINDOW
     for name, h in horizons.items():
         j = pos + h
         ok = (col >= 0) & (j < n)
@@ -933,6 +935,14 @@ def add_forward_returns(w: pd.DataFrame, opens: pd.DataFrame, closes: pd.DataFra
         if c >= 0 and p + last < n and np.isfinite(entry[i]):
             mx[i] = (np.nanmax(C[p: p + last + 1, c]) / entry[i] - 1) * 100
     out["max_6M"] = mx
+    # bis heute: letzter vorhandener Schluss der Aktie (bei Handelsstopp der letzte Kurs davor)
+    valid = np.isfinite(C)
+    last_pos = np.where(valid.any(axis=0), n - 1 - np.argmax(valid[::-1], axis=0), -1)
+    today = np.full(m, np.nan)
+    for i, (c, p) in enumerate(zip(col, pos)):
+        if c >= 0 and p < n and last_pos[c] > p and np.isfinite(entry[i]):
+            today[i] = (C[last_pos[c], c] / entry[i] - 1) * 100
+    out["ret_heute"] = today
     out["vs_spy_6M"] = out["ret_6M"] - out["spy_6M"] if "ret_6M" in out else np.nan
     return out
 

@@ -312,8 +312,24 @@ def test_forward_returns_buy_next_open_and_compare_with_spy():
     assert out["max_6M"] == pytest.approx((closes["AAA"].iloc[131] / entry - 1) * 100)
     assert out["spy_6M"] == pytest.approx((50 / 49 - 1) * 100) and out["vs_spy_6M"] == pytest.approx(
         out["ret_6M"] - out["spy_6M"])
+    assert np.isnan(out["ret_1J"]) and np.isnan(out["ret_5J"])            # 1 Jahr noch nicht vorbei: leer
+    assert out["ret_heute"] == pytest.approx((closes["AAA"].iloc[-1] / entry - 1) * 100)
     late = A.add_forward_returns(pd.DataFrame({"date": [idx[150]], "symbol": ["AAA"]}), opens, closes).iloc[0]
     assert np.isnan(late["ret_6M"]) and late["ret_1M"] == late["ret_1M"]   # 6 M noch nicht vorbei, 1 M schon
+    assert np.isnan(late["max_6M"]) and late["ret_heute"] == late["ret_heute"]
+
+
+def test_long_horizons_and_until_today_with_trading_halt():
+    idx = pd.bdate_range("2015-01-01", periods=1400)
+    a = np.linspace(10, 80, 1400)
+    a[1300:] = np.nan                                                     # Handel eingestellt: letzter Kurs zählt
+    closes = pd.DataFrame({"AAA": a, "SPY": np.linspace(100, 200, 1400)}, index=idx)
+    out = A.add_forward_returns(pd.DataFrame({"date": [idx[9]], "symbol": ["AAA"]}), closes, closes).iloc[0]
+    e = a[10]
+    assert out["ret_1J"] == pytest.approx((a[262] / e - 1) * 100) and out["ret_3J"] == pytest.approx((a[766] / e - 1) * 100)
+    assert out["ret_5J"] == pytest.approx((a[1270] / e - 1) * 100)
+    assert out["ret_heute"] == pytest.approx((a[1299] / e - 1) * 100)
+    assert out["max_6M"] == pytest.approx((a[136] / e - 1) * 100)           # Höchstkurs nur über 6 Monate
 
 
 def test_rank_quality_and_buckets():
