@@ -20,6 +20,7 @@ MARKET_SHORT = {"confirmed_uptrend": ("Bestätigt", "up"), "uptrend_under_pressu
                 "correction": ("Korrektur", "dn")}
 MODES = {"woche": "Woche", "tag": "Tag"}
 TOP = 5                                         # Plätze im Portfolio (implementation.portfolio.max_positions)
+RET_COLS = ["1M", "3M", "6M", "1J", "3J", "5J"]
 
 
 def render() -> None:
@@ -127,13 +128,17 @@ def _table(rows: pd.DataFrame) -> str:
     if rows.empty:
         return ui.empty("In diesem Zeitraum stand keine Aktie auf der Watchlist.")
     head = ["Rang", "Aktie", "Tier", "Lage", "RS", "Gruppe", "Basis", "Wo.", "Tiefe", "zum Pivot", "EPS Q",
-            "auf Liste", "1 M", "3 M", "6 M", "max 6 M", "vs SPY 6 M", "gekauft"]
+            "auf Liste", *[h.replace("M", " M").replace("J", " J") for h in RET_COLS], "bis heute", "max 6 M",
+            "vs SPY 6 M", "gekauft"]
+    k = 12 + len(RET_COLS)                        # Spalte "bis heute"
     titles = {0: f"Kaufreihenfolge: Tier A vor B, dann RS, dann Gruppenrang. Rang 1–{TOP} = Plätze im Portfolio",
               5: "Rang der Industriegruppe / Anzahl Gruppen (1 = stärkste)", 9: "Abstand Kurs zum Pivot am Screen-Tag",
               11: "an wie vielen Screens des Zeitraums auf der Watchlist",
-              12: "Kurs nach 1 Monat (21 Handelstage), gekauft zur Eröffnung nach dem Screen",
-              15: "höchster Schlusskurs in den 6 Monaten danach", 16: "6-Monats-Rendite minus SPY im selben Zeitraum",
-              17: "Backtest hat die Aktie in den 10 Tagen nach dem Screen gekauft"}
+              12: "Kurs nach 1 Monat (21 Handelstage), gekauft zur Eröffnung nach dem Screen; leer, solange der "
+                  "Zeitraum noch nicht vorbei ist (1 J = 252, 3 J = 756, 5 J = 1.260 Handelstage)",
+              k: "vom Kauf bis zum letzten Kurs in der Kursablage", k + 1: "höchster Schlusskurs in den 6 Monaten danach",
+              k + 2: "6-Monats-Rendite minus SPY im selben Zeitraum",
+              k + 3: "Backtest hat die Aktie in den 10 Tagen nach dem Screen gekauft"}
     out = []
     for r in rows.itertuples():
         gr, gc = getattr(r, "group_rank", np.nan), getattr(r, "group_count", np.nan)
@@ -143,10 +148,15 @@ def _table(rows: pd.DataFrame) -> str:
                     (ui.esc(A.base_label(r.base_type) or "—"), "mut"), ui.num(r.base_weeks, 0),
                     ui.pct(r.base_depth_pct, 0, False), (ui.pct(r.pct_from_pivot), ui.cls(r.pct_from_pivot)),
                     (ui.pct(getattr(r, "eps_q", np.nan), 0), ui.cls(getattr(r, "eps_q", np.nan))), str(r.screens),
-                    *[(ui.pct(getattr(r, f"ret_{h}")), ui.cls(getattr(r, f"ret_{h}"))) for h in ("1M", "3M", "6M")],
-                    (ui.pct(r.max_6M), "up" if r.max_6M >= A.BIG_GAIN_PCT else ui.cls(r.max_6M)),
-                    (ui.pct(r.vs_spy_6M), ui.cls(r.vs_spy_6M)), ("●", "up") if r.bought else ("", "mut")])
-    return ui.table(head, out, left={1, 3, 6}, center={0, 2, 11, 17}, titles=titles)
+                    *[_ret(getattr(r, f"ret_{h}", np.nan)) for h in RET_COLS], _ret(getattr(r, "ret_heute", np.nan)),
+                    _ret(r.max_6M) if pd.isna(r.max_6M) or r.max_6M < A.BIG_GAIN_PCT else (ui.pct(r.max_6M), "up"),
+                    _ret(r.vs_spy_6M), ("●", "up") if r.bought else ("", "mut")])
+    return ui.table(head, out, left={1, 3, 6}, center={0, 2, 11, k + 3}, titles=titles)
+
+
+def _ret(x) -> tuple[str, str]:
+    """Rendite-Zelle; leer, solange der Zeitraum noch nicht vorbei ist."""
+    return ("", "mut") if x is None or pd.isna(x) else (ui.pct(x), ui.cls(x))
 
 
 def _buckets(w: pd.DataFrame) -> str:
@@ -167,7 +177,8 @@ def _help() -> str:
         ("Rang", f"Reihenfolge, in der der Fonds kauft: Tier A vor B, dann RS, dann Gruppenrang. "
                  f"Mit {TOP} Plätzen kommen meist nur die ersten Ränge ins Depot", ""),
         ("Woche", "jede Aktie einmal, mit den Werten vom ersten Screen der Woche; neu gerankt", ""),
-        ("1 M / 3 M / 6 M", "Kauf zur Eröffnung nach dem Screen, ohne Stop und ohne Verkaufsregel gehalten", ""),
+        ("1 M … 5 J, bis heute", "Kauf zur Eröffnung nach dem Screen, ohne Stop und ohne Verkaufsregel gehalten; "
+                                  "leer, solange der Zeitraum noch nicht vorbei ist", ""),
         ("Rangkorrelation", "positiv: bessere Ränge liefen besser; nahe 0: der Rang sagt nichts über das Ergebnis", ""),
         ("Ranking über alle Screens", "zeigt, ob Rang 1–5 im Schnitt wirklich besser ist als Rang 6+", ""),
         ("Vorsicht", "Pleiten fehlen in den Kursdaten (Survivorship Bias); einzelne Wochen sind Zufall – "
