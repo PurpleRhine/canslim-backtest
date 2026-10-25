@@ -76,14 +76,12 @@ def render() -> None:
     rows = A.watchlist_period(w, start, end)
     q = A.rank_quality(rows, top=TOP)
     _kpis(rows, q, hist["market"], start, mode)
+    ui.html_panel(f"Top {TOP} gegen Rest", "Ø Rendite nach dem Screen · (Fälle)", _top_vs_rest(rows))
     ui.html_panel(f"Watchlist {'der Woche' if mode == 'woche' else 'am'} {label.split(' · ')[0]}",
                   f"{run} · Reihenfolge = Kaufreihenfolge des Fonds", _table(rows))
-    left, right = st.columns([1, 1])
-    with left:
-        ui.html_panel("Ranking über alle Screens dieses Laufs", "6 Monate nach dem Screen", _buckets(w))
-    with right:
-        y = w[w["date"].dt.year == start.year]
-        ui.html_panel(f"Ranking im Jahr {start.year}", "6 Monate nach dem Screen", _buckets(y))
+    ui.html_panel("Ranking über alle Screens dieses Laufs", "Ø Rendite je Rangplatz · (Fälle)", _buckets(w))
+    y = w[w["date"].dt.year == start.year]
+    ui.html_panel(f"Ranking im Jahr {start.year}", "Ø Rendite je Rangplatz · (Fälle)", _buckets(y))
     ui.html_panel("So liest du diese Ansicht", "", _help())
 
 
@@ -109,16 +107,11 @@ def _kpis(rows: pd.DataFrame, q: dict, market: pd.Series, start: pd.Timestamp, m
     corr = q.get("corr", np.nan)
     ui.kpis([
         ("AKTIEN AUF DER LISTE", str(len(rows)), "im Zeitraum (je Aktie der erste Screen)", "mut", ""),
-        (f"TOP {TOP} Ø 6 MONATE", ui.pct(q.get("top_mean")) if have else "—",
-         f"die {TOP}, die der Fonds zuerst kauft", "mut", ui.cls(q.get("top_mean"))),
-        ("REST Ø 6 MONATE", ui.pct(q.get("rest_mean")) if have and q.get("rest_n") else "—",
-         f"{q.get('rest_n', 0)} Aktien ab Rang {TOP + 1}", "mut", ui.cls(q.get("rest_mean"))),
-        ("SPY Ø 6 MONATE", ui.pct(q.get("spy_mean")) if have else "—", "gleiche Kauftage", "mut",
-         ui.cls(q.get("spy_mean"))),
         ("RANGKORRELATION", ui.num(corr, 2, sign=True) if have and not np.isnan(corr) else "—",
-         "+1 = Rang trifft die Reihenfolge, 0 = Zufall", "mut", ui.cls(corr)),
+         "nach 6 Monaten · +1 = Rang trifft die Reihenfolge, 0 = Zufall", "mut", ui.cls(corr)),
         ("BESTER TITEL", q.get("best_symbol", "—") if have else "—",
-         f"Rang {q['best_rank']} · {ui.pct(q['best_ret'])}" if have else "6-Monats-Ergebnis fehlt noch", "mut", ""),
+         f"Rang {q['best_rank']} · {ui.pct(q['best_ret'])} in 6 M" if have else "6-Monats-Ergebnis fehlt noch",
+         "mut", ""),
         (f"MARKT {'ZU WOCHENBEGINN' if mode == 'woche' else 'AM TAG'}", stext, ui.date_de(start, year=True),
          "mut", scls),
     ])
@@ -128,7 +121,7 @@ def _table(rows: pd.DataFrame) -> str:
     if rows.empty:
         return ui.empty("In diesem Zeitraum stand keine Aktie auf der Watchlist.")
     head = ["Rang", "Aktie", "Tier", "Lage", "RS", "Gruppe", "Basis", "Wo.", "Tiefe", "zum Pivot", "EPS Q",
-            "auf Liste", *[h.replace("M", " M").replace("J", " J") for h in RET_COLS], "bis heute", "max 6 M",
+            "auf Liste", *[h.replace("M", " M").replace("J", " J") for h in RET_COLS], "bis heute", "Hoch 6 M",
             "vs SPY 6 M", "gekauft"]
     k = 12 + len(RET_COLS)                        # Spalte "bis heute"
     titles = {0: f"Kaufreihenfolge: Tier A vor B, dann RS, dann Gruppenrang. Rang 1–{TOP} = Plätze im Portfolio",
@@ -159,16 +152,37 @@ def _ret(x) -> tuple[str, str]:
     return ("", "mut") if x is None or pd.isna(x) else (ui.pct(x), ui.cls(x))
 
 
+LONG_HEAD = ["6 M", "1 J", "3 J", "5 J", "bis heute"]
+LONG_TITLE = "Durchschnitt; in Klammern die Zahl der Fälle (bei langen Zeiträumen weniger: nur Screens, deren " \
+             "Zeitraum schon vorbei ist). Leer = noch kein Fall"
+
+
+def _mean_cell(v: tuple[float, int]) -> tuple[str, str]:
+    mean, n = v
+    if not n:
+        return "", "mut"
+    return f'{ui.esc(ui.pct(mean))} <span class="mut">({n})</span>', ui.cls(mean)
+
+
+def _top_vs_rest(rows: pd.DataFrame) -> str:
+    groups = A.top_vs_rest(rows, TOP)
+    if not groups:
+        return ui.empty("In diesem Zeitraum stand keine Aktie auf der Watchlist.")
+    body = [[label, *[_mean_cell(m[h]) for h in A.LONG_COLS]] for label, m in groups]
+    return ui.table(["", *LONG_HEAD], body, left={0}, titles={i + 1: LONG_TITLE for i in range(len(LONG_HEAD))})
+
+
 def _buckets(w: pd.DataFrame) -> str:
     b = A.rank_buckets(w)
     if not b:
         return ui.empty("Noch keine 6-Monats-Ergebnisse (Zeitraum zu kurz vor dem Datenende).")
-    rows = [[x["label"], ui.num(x["n"], 0), (ui.pct(x["mean"]), ui.cls(x["mean"])),
-             (ui.pct(x["median"]), ui.cls(x["median"])), ui.pct(x["pos"], 0, False), ui.pct(x["beat"], 0, False),
-             ui.pct(x["big"], 0, False)] for x in b]
-    return ui.table(["Rangplatz", "Fälle", "Ø 6 M", "Median", "im Plus", "besser als SPY",
-                     f"je ≥ +{A.BIG_GAIN_PCT} %"], rows, left={0},
-                    titles={6: "Anteil, der in den 6 Monaten zwischenzeitlich mindestens +50 % stand"})
+    rows = [[x["label"], *[_mean_cell(x["means"][h]) for h in A.LONG_COLS], ui.pct(x["pos"], 0, False),
+             ui.pct(x["beat"], 0, False), ui.pct(x["big"], 0, False)] for x in b]
+    titles = {i + 1: LONG_TITLE for i in range(len(LONG_HEAD))}
+    titles.update({6: "Anteil im Plus nach 6 Monaten", 7: "Anteil besser als der SPY nach 6 Monaten",
+                   8: "Anteil, der in den 6 Monaten zwischenzeitlich mindestens +50 % stand"})
+    return ui.table(["Rangplatz", *[f"Ø {h}" for h in LONG_HEAD], "im Plus 6 M", "besser als SPY 6 M",
+                     f"Hoch ≥ +{A.BIG_GAIN_PCT} %"], rows, left={0}, titles=titles)
 
 
 def _help() -> str:
@@ -180,7 +194,11 @@ def _help() -> str:
         ("1 M … 5 J, bis heute", "Kauf zur Eröffnung nach dem Screen, ohne Stop und ohne Verkaufsregel gehalten; "
                                   "leer, solange der Zeitraum noch nicht vorbei ist", ""),
         ("Rangkorrelation", "positiv: bessere Ränge liefen besser; nahe 0: der Rang sagt nichts über das Ergebnis", ""),
-        ("Ranking über alle Screens", "zeigt, ob Rang 1–5 im Schnitt wirklich besser ist als Rang 6+", ""),
+        ("Ranking über alle Screens", "zeigt, ob Rang 1–5 im Schnitt wirklich besser ist als Rang 6+; "
+                                      "in Klammern die Zahl der Fälle je Zeitraum", ""),
+        ("Hoch 6 M", "höchster Schlusskurs in den 6 Monaten nach dem Kauf (nicht: bis heute)", ""),
+        ("bis heute", "vom Kauf bis zum letzten Kurs: ältere Screens sind viel länger gehalten als neue – "
+                      "im Durchschnitt über viele Screens deshalb nur grob vergleichbar", ""),
         ("Vorsicht", "Pleiten fehlen in den Kursdaten (Survivorship Bias); einzelne Wochen sind Zufall – "
                      "Aussagen erst über viele Wochen", "amb"),
     ])

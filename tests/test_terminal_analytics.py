@@ -351,3 +351,24 @@ def test_iso_weeks_and_bought_flag():
     w = pd.DataFrame({"symbol": ["AAA", "AAA", "BBB"], "date": pd.to_datetime(["2024-01-08", "2024-03-01", "2024-01-08"])})
     t = pd.DataFrame({"symbol": ["AAA"], "entry_date": pd.to_datetime(["2024-01-09"])})
     assert A.mark_bought(w, t)["bought"].tolist() == [True, False, False]
+
+
+def test_top_vs_rest_and_buckets_cover_all_horizons():
+    rows = pd.DataFrame({"rank": [1, 2, 6], "ret_6M": [10.0, 20.0, -5.0], "ret_1J": [30.0, np.nan, 0.0],
+                         "ret_3J": [np.nan] * 3, "ret_5J": [np.nan] * 3, "ret_heute": [50.0, 10.0, -20.0],
+                         "spy_6M": 4.0, "spy_1J": 8.0, "spy_3J": np.nan, "spy_5J": np.nan, "spy_heute": 30.0,
+                         "max_6M": [12.0, 25.0, 1.0]})
+    rows["vs_spy_6M"] = rows["ret_6M"] - rows["spy_6M"]
+    g = dict(A.top_vs_rest(rows, top=5))
+    assert g["Top 5"]["6M"] == (15.0, 2) and g["Top 5"]["1J"] == (30.0, 1)          # fehlender Wert zählt nicht
+    assert np.isnan(g["Top 5"]["3J"][0]) and g["Top 5"]["3J"][1] == 0                # Zeitraum noch nicht vorbei
+    assert g["Rest (ab Rang 6)"]["heute"] == (-20.0, 1) and g["SPY (gleiche Kauftage)"]["heute"] == (30.0, 3)
+    b = {x["label"]: x for x in A.rank_buckets(rows)}
+    assert b["Rang 1"]["means"]["heute"] == (50.0, 1) and b["Rang 6–8"]["means"]["1J"] == (0.0, 1)
+
+
+def test_spy_until_today():
+    idx = pd.bdate_range("2024-01-01", periods=50)
+    closes = pd.DataFrame({"AAA": np.linspace(10, 20, 50), "SPY": np.linspace(100, 150, 50)}, index=idx)
+    out = A.add_forward_returns(pd.DataFrame({"date": [idx[0]], "symbol": ["AAA"]}), closes, closes).iloc[0]
+    assert out["spy_heute"] == pytest.approx((150 / closes["SPY"].iloc[1] - 1) * 100)

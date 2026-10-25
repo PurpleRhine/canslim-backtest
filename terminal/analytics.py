@@ -874,6 +874,7 @@ WATCH_TIERS = ("A", "B")
 WATCH_TIMINGS = ("near_pivot", "building")
 WATCH_HORIZONS = {"1M": 21, "3M": 63, "6M": 126, "1J": 252, "3J": 756, "5J": 1260}   # Handelstage
 MAX_WINDOW = 126                                        # "höchster Kurs" immer über 6 Monate
+LONG_COLS = ["6M", "1J", "3J", "5J", "heute"]          # Zeiträume für alle Vergleichstabellen in F7
 RANK_BUCKETS = [(1, 1, "Rang 1"), (2, 2, "Rang 2"), (3, 3, "Rang 3"), (4, 5, "Rang 4–5"), (6, 8, "Rang 6–8"),
                 (9, 10_000, "Rang 9+")]
 BIG_GAIN_PCT = 50
@@ -943,6 +944,11 @@ def add_forward_returns(w: pd.DataFrame, opens: pd.DataFrame, closes: pd.DataFra
         if c >= 0 and p < n and last_pos[c] > p and np.isfinite(entry[i]):
             today[i] = (C[last_pos[c], c] / entry[i] - 1) * 100
     out["ret_heute"] = today
+    spy_today = np.full(m, np.nan)
+    if spy >= 0 and last_pos[spy] >= 0:
+        ok = (pos < last_pos[spy]) & np.isfinite(spy_entry)
+        spy_today[ok] = (C[last_pos[spy], spy] / spy_entry[ok] - 1) * 100
+    out["spy_heute"] = spy_today
     out["vs_spy_6M"] = out["ret_6M"] - out["spy_6M"] if "ret_6M" in out else np.nan
     return out
 
@@ -1010,6 +1016,25 @@ def rank_quality(rows: pd.DataFrame, col: str = "ret_6M", top: int = 5) -> dict:
             "best_symbol": str(best["symbol"]), "best_rank": int(best["rank"]), "best_ret": float(best[col])}
 
 
+def horizon_means(rows: pd.DataFrame, prefix: str = "ret") -> dict[str, tuple[float, int]]:
+    """Durchschnitt und Fallzahl je Zeitraum (6 M … bis heute); Zeilen ohne Ergebnis zählen nicht mit."""
+    out = {}
+    for h in LONG_COLS:
+        c = f"{prefix}_{h}"
+        x = rows[c].dropna() if rows is not None and c in rows else pd.Series(dtype=float)
+        out[h] = (float(x.mean()) if len(x) else np.nan, int(len(x)))
+    return out
+
+
+def top_vs_rest(rows: pd.DataFrame, top: int = 5) -> list[tuple[str, dict[str, tuple[float, int]]]]:
+    """Top-Ränge (die der Fonds kauft), Rest, alle und SPY im selben Zeitraum – je Zeitraum Ø und Fallzahl."""
+    if rows is None or rows.empty:
+        return []
+    return [(f"Top {top}", horizon_means(rows[rows["rank"] <= top])),
+            (f"Rest (ab Rang {top + 1})", horizon_means(rows[rows["rank"] > top])),
+            ("alle", horizon_means(rows)), ("SPY (gleiche Kauftage)", horizon_means(rows, "spy"))]
+
+
 def rank_buckets(w: pd.DataFrame, col: str = "ret_6M") -> list[dict]:
     """Rendite je Rangplatz über viele Screens: lohnt sich ein guter Rang?"""
     if w is None or w.empty or col not in w:
@@ -1021,6 +1046,7 @@ def rank_buckets(w: pd.DataFrame, col: str = "ret_6M") -> list[dict]:
         if g.empty:
             continue
         out.append({"label": label, "n": int(len(g)), "mean": float(g[col].mean()), "median": float(g[col].median()),
+                    "means": horizon_means(w[(w["rank"] >= lo) & (w["rank"] <= hi)]),
                     "pos": float((g[col] > 0).mean() * 100),
                     "beat": float((g["vs_spy_6M"] > 0).mean() * 100) if "vs_spy_6M" in g else np.nan,
                     "big": float((g["max_6M"] >= BIG_GAIN_PCT).mean() * 100) if "max_6M" in g else np.nan})
