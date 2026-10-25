@@ -1,4 +1,4 @@
-"""Akzeptanz (SPEC §5): alle sechs Ansichten laufen mit Demo-Daten und mit leerem data/ (Leerzustände)."""
+"""Akzeptanz (SPEC §5): alle sieben Ansichten laufen mit Demo-Daten und mit leerem data/ (Leerzustände)."""
 
 import json
 
@@ -8,7 +8,7 @@ import pytest
 pytest.importorskip("streamlit")
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
-VIEWS = ["cockpit", "markt", "screener", "aktie", "journal", "system"]
+VIEWS = ["cockpit", "markt", "screener", "aktie", "journal", "system", "watchlist"]
 SCRIPT = """
 from terminal import ui, plotly_theme
 from terminal.views import {view}
@@ -35,10 +35,9 @@ def demo_dir(tmp_path_factory):
     bars = SyntheticPriceProvider(n_symbols=60, days=900).get_bars()
     idx = bars["SPY"].index
     res = run_backtest(bars, BacktestConfig(start=idx[600], end=idx[-1], allow_missing_must=True))
-    stem = d / "runs" / "backtest_demo"
-    res.equity.to_frame().to_parquet(f"{stem}.equity.parquet")
-    res.trades.to_parquet(f"{stem}.trades.parquet")
-    (d / "runs" / "backtest_demo.stats.json").write_text(json.dumps(res.stats()))
+    from canslim.backtest.report import save_backtest
+
+    save_backtest(d / "runs" / "backtest_demo", res, "", {}, {})    # mit Screens (F7) und Kurven
     mp.undo()
     return d
 
@@ -98,3 +97,24 @@ def test_backtest_comparison_tolerates_numbers_stored_as_text(tmp_path, monkeypa
             "trades": {"n": 75, "hit_pct": "18.7"}, "invested_avg_pct": "12.0", "meta": {"overrides": []}}))
     html = _run("system", monkeypatch, d, demo=False)
     assert "Backtest-Vergleich" in html and "14,9 %" in html
+
+
+def test_watchlist_view_shows_list_ranking_and_keeps_selection(demo_dir, monkeypatch):
+    """F7: Liste des Zeitraums in Kaufreihenfolge, Ranking-Auswertung; Auswahl über die Adresse (?mode=tag&d=…)."""
+    import streamlit as st
+
+    scr = pd.read_parquet(demo_dir / "runs" / "backtest_demo.screens.parquet")
+    w = scr[scr["tier"].isin(["A", "B"]) & scr["timing"].isin(["near_pivot", "building"])]
+    assert len(w), "Demo-Backtest ohne Watchlist"
+    day = pd.Timestamp(w["date"].iloc[0])
+    html = _run("watchlist", monkeypatch, demo_dir, demo=True)
+    assert "Watchlist der Woche" in html and "Ranking über alle Screens" in html
+    st.cache_data.clear()
+    at = AppTest.from_string(SCRIPT.format(view="watchlist"), default_timeout=240)
+    at.query_params["mode"] = "tag"
+    at.query_params["d"] = day.date().isoformat()
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    html = " ".join(h.proto.body for h in at.get("html"))
+    assert f"Watchlist am {['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'][day.weekday()]} {day:%d.%m.%Y}" in html
+    assert all(s in html for s in w[w["date"] == w["date"].iloc[0]]["symbol"])

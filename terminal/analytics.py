@@ -867,3 +867,164 @@ def run_diff(prev: pd.DataFrame | None, cur: pd.DataFrame) -> dict:
     down = [(s, p[s], c[s]) for s in c if s in p and order.get(c[s], 3) > order.get(p[s], 3)]
     return {"new": sorted(ab(c) - ab(p)), "out": sorted(ab(p) - ab(c)), "up": up, "down": down,
             "same": len([s for s in ab(c) & ab(p) if p[s] == c[s]])}
+
+
+# --------------------------------------------------------------------------- F7 Watchlist-Historie
+WATCH_TIERS = ("A", "B")
+WATCH_TIMINGS = ("near_pivot", "building")
+WATCH_HORIZONS = {"1M": 21, "3M": 63, "6M": 126}       # Handelstage
+RANK_BUCKETS = [(1, 1, "Rang 1"), (2, 2, "Rang 2"), (3, 3, "Rang 3"), (4, 5, "Rang 4–5"), (6, 8, "Rang 6–8"),
+                (9, 10_000, "Rang 9+")]
+BIG_GAIN_PCT = 50
+
+
+def watchlist_ranked(screens: pd.DataFrame) -> pd.DataFrame:
+    """Watchlist je Screen-Tag (Tier A/B, nahe Pivot/Basis im Aufbau) mit Rang in der Kaufreihenfolge des Fonds
+    (trading.manager, Watchlist-Kauf V1): Tier A vor B, dann RS absteigend, dann Gruppenrang aufsteigend."""
+    if screens is None or screens.empty:
+        return pd.DataFrame()
+    w = screens[screens["tier"].isin(WATCH_TIERS) & screens["timing"].isin(WATCH_TIMINGS)].copy()
+    if w.empty:
+        return w
+    w["date"] = pd.to_datetime(w["date"])
+    w["_t"] = (w["tier"] != "A").astype(int)
+    w["_rs"] = -pd.to_numeric(w["rs_rating"], errors="coerce").fillna(0)
+    w["_g"] = pd.to_numeric(w.get("group_rank"), errors="coerce").fillna(10_000) if "group_rank" in w else 10_000
+    w = w.sort_values(["date", "_t", "_rs", "_g", "symbol"])
+    w["rank"] = w.groupby("date").cumcount() + 1
+    w["list_size"] = w.groupby("date")["symbol"].transform("size")
+    return w.drop(columns=["_t", "_rs", "_g"]).reset_index(drop=True)
+
+
+def add_forward_returns(w: pd.DataFrame, opens: pd.DataFrame, closes: pd.DataFrame,
+                        horizons: dict[str, int] = WATCH_HORIZONS) -> pd.DataFrame:
+    """Kauf zur Eröffnung des Handelstags nach dem Screen, Rendite nach h Handelstagen (Schluss), höchster
+    Schluss in 6 Monaten und SPY im selben Zeitraum. opens/closes: breit (Index Tage, Spalten Symbole, mit SPY)."""
+    out = w.copy()
+    if out.empty or closes.empty:
+        return out
+    idx = closes.index
+    C, O = closes.to_numpy(dtype=float), opens.reindex(index=idx, columns=closes.columns).to_numpy(dtype=float)
+    pos = idx.searchsorted(out["date"].to_numpy(), side="right")
+    col = closes.columns.get_indexer(out["symbol"])
+    spy = closes.columns.get_loc("SPY") if "SPY" in closes.columns else -1
+    n, m = len(idx), len(out)
+
+    def entry_px(c: int, p: int) -> float:
+        if c < 0 or p >= n:
+            return np.nan
+        px = O[p, c]
+        return px if np.isfinite(px) and px > 0 else C[p, c]
+
+    entry = np.array([entry_px(c, p) for c, p in zip(col, pos)])
+    spy_entry = np.array([entry_px(spy, p) for p in pos]) if spy >= 0 else np.full(m, np.nan)
+    out["entry_date"] = [idx[p] if p < n else pd.NaT for p in pos]
+    last = max(horizons.values())
+    for name, h in horizons.items():
+        j = pos + h
+        ok = (col >= 0) & (j < n)
+        r, s = np.full(m, np.nan), np.full(m, np.nan)
+        r[ok] = (C[j[ok], col[ok]] / entry[ok] - 1) * 100
+        if spy >= 0:
+            s[ok] = (C[j[ok], spy] / spy_entry[ok] - 1) * 100
+        out[f"ret_{name}"], out[f"spy_{name}"] = r, s
+    mx = np.full(m, np.nan)
+    for i, (c, p) in enumerate(zip(col, pos)):
+        if c >= 0 and p + last < n and np.isfinite(entry[i]):
+            mx[i] = (np.nanmax(C[p: p + last + 1, c]) / entry[i] - 1) * 100
+    out["max_6M"] = mx
+    out["vs_spy_6M"] = out["ret_6M"] - out["spy_6M"] if "ret_6M" in out else np.nan
+    return out
+
+
+def mark_bought(w: pd.DataFrame, trades: pd.DataFrame | None, days: int = 10) -> pd.DataFrame:
+    """bought: Der Backtest hat die Aktie in den `days` Kalendertagen nach dem Screen gekauft."""
+    out = w.copy()
+    out["bought"] = False
+    if out.empty or trades is None or trades.empty or "entry_date" not in trades:
+        return out
+    entries: dict[str, np.ndarray] = {s: np.sort(pd.to_datetime(g["entry_date"]).to_numpy())
+                                      for s, g in trades.groupby("symbol")}
+    win = np.timedelta64(days, "D")
+    flags = []
+    for s, d in zip(out["symbol"], out["date"].to_numpy()):
+        e = entries.get(s)
+        flags.append(bool(e is not None and ((e > d) & (e <= d + win)).any()))
+    out["bought"] = flags
+    return out
+
+
+def watchlist_period(w: pd.DataFrame, start, end) -> pd.DataFrame:
+    """Watchlist eines Zeitraums (Tag oder Woche): je Aktie der erste Screen im Zeitraum, neu gerankt wie im Fonds;
+    screens = an wie vielen Screens des Zeitraums sie auf der Liste stand."""
+    if w is None or w.empty:
+        return pd.DataFrame()
+    p = w[(w["date"] >= pd.Timestamp(start)) & (w["date"] <= pd.Timestamp(end))]
+    if p.empty:
+        return p
+    counts = p.groupby("symbol")["date"].nunique()
+    first = p.sort_values(["date", "rank"]).drop_duplicates("symbol").copy()
+    first["screens"] = first["symbol"].map(counts)
+    first["_t"] = (first["tier"] != "A").astype(int)
+    first["_rs"] = -pd.to_numeric(first["rs_rating"], errors="coerce").fillna(0)
+    first["_g"] = pd.to_numeric(first["group_rank"], errors="coerce").fillna(10_000) \
+        if "group_rank" in first else 10_000
+    first = first.sort_values(["_t", "_rs", "_g", "symbol"]).drop(columns=["_t", "_rs", "_g"])
+    first["day_rank"] = first["rank"]
+    first["rank"] = np.arange(1, len(first) + 1)
+    return first.reset_index(drop=True)
+
+
+def _spearman(a: pd.Series, b: pd.Series) -> float:
+    if len(a) < 3 or a.nunique() < 2 or b.nunique() < 2:
+        return np.nan
+    return float(np.corrcoef(a.rank().to_numpy(), b.rank().to_numpy())[0, 1])
+
+
+def rank_quality(rows: pd.DataFrame, col: str = "ret_6M", top: int = 5) -> dict:
+    """Wie gut trennt der Rang Gewinner von Verlierern? top = Plätze im Portfolio."""
+    if rows is None or rows.empty or col not in rows:
+        return {}
+    x = rows.dropna(subset=[col])
+    if x.empty:
+        return {"n": 0}
+    t, r = x[x["rank"] <= top], x[x["rank"] > top]
+    best = x.loc[x[col].idxmax()]
+    return {"n": int(len(x)), "top_n": int(len(t)), "rest_n": int(len(r)),
+            "top_mean": float(t[col].mean()) if len(t) else np.nan,
+            "rest_mean": float(r[col].mean()) if len(r) else np.nan,
+            "all_mean": float(x[col].mean()),
+            "spy_mean": float(x["spy_6M"].mean()) if "spy_6M" in x else np.nan,
+            # positiv = besserer Rang (kleine Zahl) hatte die höhere Rendite
+            "corr": _spearman(-x["rank"], x[col]),
+            "best_symbol": str(best["symbol"]), "best_rank": int(best["rank"]), "best_ret": float(best[col])}
+
+
+def rank_buckets(w: pd.DataFrame, col: str = "ret_6M") -> list[dict]:
+    """Rendite je Rangplatz über viele Screens: lohnt sich ein guter Rang?"""
+    if w is None or w.empty or col not in w:
+        return []
+    x = w.dropna(subset=[col])
+    out = []
+    for lo, hi, label in RANK_BUCKETS:
+        g = x[(x["rank"] >= lo) & (x["rank"] <= hi)]
+        if g.empty:
+            continue
+        out.append({"label": label, "n": int(len(g)), "mean": float(g[col].mean()), "median": float(g[col].median()),
+                    "pos": float((g[col] > 0).mean() * 100),
+                    "beat": float((g["vs_spy_6M"] > 0).mean() * 100) if "vs_spy_6M" in g else np.nan,
+                    "big": float((g["max_6M"] >= BIG_GAIN_PCT).mean() * 100) if "max_6M" in g else np.nan})
+    return out
+
+
+def iso_weeks(dates) -> pd.DataFrame:
+    """Kalenderwochen (ISO) der Screen-Tage: year, week, start (Montag), end (Sonntag), screens."""
+    d = pd.DatetimeIndex(pd.to_datetime(pd.Series(dates).unique())).sort_values()
+    if d.empty:
+        return pd.DataFrame(columns=["year", "week", "start", "end", "screens"])
+    iso = d.isocalendar()
+    df = pd.DataFrame({"year": iso["year"].to_numpy(), "week": iso["week"].to_numpy(),
+                       "start": (d - pd.to_timedelta(d.weekday, unit="D")).normalize()}, index=d)
+    g = df.groupby(["year", "week"]).agg(start=("start", "first"), screens=("start", "size")).reset_index()
+    g["end"] = g["start"] + pd.Timedelta(days=6)
+    return g[["year", "week", "start", "end", "screens"]]

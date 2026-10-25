@@ -12,7 +12,8 @@ import streamlit.components.v1 as components
 
 MINUS = "−"
 VIEWS = [("F1", "COCKPIT", "cockpit"), ("F2", "MARKT", "markt"), ("F3", "SCREENER", "screener"),
-         ("F4", "AKTIE", "aktie"), ("F5", "JOURNAL", "journal"), ("F6", "SYSTEM", "system")]
+         ("F4", "AKTIE", "aktie"), ("F5", "JOURNAL", "journal"), ("F6", "SYSTEM", "system"),
+         ("F7", "WATCHLIST", "watchlist")]
 STATE_TEXT = {"confirmed_uptrend": ("BESTÄTIGTER AUFWÄRTSTREND", "st-up", "up"),
               "uptrend_under_pressure": ("AUFWÄRTSTREND UNTER DRUCK", "st-pr", "amb"),
               "correction": ("MARKT IN KORREKTUR", "st-co", "dn")}
@@ -90,7 +91,7 @@ def header(active: str, pills: list[tuple[str, str]]) -> None:
 
 
 def hotkeys_and_refresh(seconds: int = 300) -> None:
-    """Tasten F1–F6 wechseln die Ansicht (verhindert Browser-Hilfe/Neuladen). Alle `seconds` Sekunden
+    """Tasten F1–F7 wechseln die Ansicht (verhindert Browser-Hilfe/Neuladen). Alle `seconds` Sekunden
     lädt die Seite neu – das Terminal liest dann frisch (Caches haben dieselbe TTL)."""
     paths = {k: ("" if p == "cockpit" else p) for k, _, p in VIEWS}
     js = f"""<script>
