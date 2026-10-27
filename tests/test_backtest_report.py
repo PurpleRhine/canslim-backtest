@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 
 from canslim.backtest.engine import BacktestConfig, eligible_symbols, run_backtest
-from canslim.backtest.report import build_report, round_trips, save_backtest
+from canslim.backtest.report import benchmark, build_report, compare_runs, round_trips, save_backtest
 from canslim.data.prices import SyntheticPriceProvider
 from canslim.pipeline.runs import demo_sic_map
 
@@ -54,6 +54,9 @@ def test_report_and_saved_files(tmp_path):
                    ".screens.parquet", ".report.md", ".summary.json"):
         assert (tmp_path / f"bt{suffix}").exists(), suffix
     assert json.loads((tmp_path / "bt.summary.json").read_text())["meta"] == {"x": 1}
+    assert "Messlatte" in md and "lights" in summary["benchmark"]
+    out = compare_runs(["b*"], runs=tmp_path, spy=bars["SPY"]["close"])
+    assert "**bt**" in out and "| SPY |" in out
     scr = pd.read_parquet(tmp_path / "bt.screens.parquet")
     assert {"date", "symbol", "tier", "must_failed"} <= set(scr.columns)
 
@@ -110,3 +113,32 @@ def test_compact_screen_keeps_what_the_report_needs():
     out = compact_screen(df)
     assert "checks" not in out and "warnings" not in out and out.loc[0, "pivot"] == 10.0
     assert out.loc[0, "fund_metrics"] == {"eps_q_growth_last": 30.0, "a01_path": "rising"}
+
+
+def _curve(rate_pa: float, start="2017-01-02", end="2026-06-30", dip: float = 0.0) -> pd.Series:
+    idx = pd.bdate_range(start, end)
+    r = np.full(len(idx), (1 + rate_pa) ** (1 / 252) - 1)
+    r[len(idx) // 2] = dip                                          # ein einzelner Einbruch (Drawdown)
+    rng = np.random.default_rng(0)
+    return pd.Series(100 * np.cumprod(1 + r + rng.normal(0, 0.008, len(idx))), index=idx)
+
+
+def test_benchmark_lights_follow_the_roadmap_yardstick():
+    spy = _curve(0.10, dip=-0.30)
+    good = benchmark(_curve(0.16, dip=-0.25), spy)
+    assert good["excess_pa"] > 2 and good["lights"]["excess"] == "green"
+    assert good["lights"]["periods"] == "green" and set(good["periods"]) == {"bis 2021", "ab 2022"}
+    assert good["dd_ratio"] < 1.2 and good["passed"] and not good["suspicious"]
+    bad = benchmark(_curve(0.08, dip=-0.50), spy)
+    assert bad["lights"]["excess"] == "red" and bad["lights"]["drawdown"] == "red" and not bad["passed"]
+    assert 0 <= bad["rolling3y_beat_pct"] <= 100 and bad["rolling3y_n"] > 0
+    assert benchmark(_curve(0.40), spy)["suspicious"]
+
+
+def test_compare_finds_runs_by_pattern(tmp_path):
+    spy = _curve(0.10)
+    for n, rate in (("v6_a", 0.15), ("v6_b", 0.05), ("x", 0.1)):
+        _curve(rate).rename("equity").to_frame().to_parquet(tmp_path / f"{n}.equity.parquet")
+    out = compare_runs(["v6_*"], runs=tmp_path, spy=spy)
+    assert "**v6_a**" in out and "**v6_b**" in out and "**x**" not in out
+    assert "Keine Läufe" in compare_runs(["nix"], runs=tmp_path, spy=spy)

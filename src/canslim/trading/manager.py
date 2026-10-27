@@ -141,15 +141,24 @@ def _reentry_signal(ind: pd.DataFrame, min_vol_pct: float) -> bool:
     return bool(t["close"] > t["sma50"] and y["close"] <= y["sma50"] and pd.notna(vol) and vol > min_vol_pct)
 
 
+def index_brake_on(close: pd.Series) -> pd.Series:
+    """V12 Notbremse je Tag: Schluss unter der n-Tage-Linie und diese tiefer als vor slope_days Handelstagen."""
+    cfg = P("implementation", "entry", default={})
+    n, k = int(cfg.get("index_brake_sma_days", 200)), int(cfg.get("index_brake_slope_days", 20))
+    sma = close.rolling(n).mean()
+    return (close < sma) & (sma < sma.shift(k))
+
+
 def manage_day(pf: Portfolio, broker: Broker, market_state: str, daily: dict[str, pd.DataFrame],
                watchlist: pd.DataFrame | None, today: pd.Timestamp,
                rs_ratings: dict[str, float] | None = None,
-               groups: dict[str, str] | None = None, weekly_fn=None) -> list[dict]:
+               groups: dict[str, str] | None = None, weekly_fn=None, index_brake: bool = False) -> list[dict]:
     """daily: Indikator-DataFrames (technicals.add_indicators) bis einschließlich heute.
     watchlist: letzter Screen (Spalten symbol, tier, timing, pivot; optional rs_rating, group, group_rank).
     rs_ratings: RS Rating je Symbol aus dem letzten Screen (WEAK-06); None -> nicht geprüft.
     groups: Symbol -> Industriegruppe (A6); None -> keine Gruppengrenze prüfbar.
-    weekly_fn(symbol, daily) -> Wochenbalken bis heute; None -> technicals.weekly (Backtest: vorberechnet, schneller)."""
+    weekly_fn(symbol, daily) -> Wochenbalken bis heute; None -> technicals.weekly (Backtest: vorberechnet, schneller).
+    index_brake: Notbremse heute aktiv (index_brake_on, V12) -> keine Käufe."""
     cfg = P("implementation", "portfolio", default={})
     rs_ratings = {} if rs_ratings is None else rs_ratings      # dict oder pandas Series (Backtest)
     groups = dict(groups or {})
@@ -250,9 +259,12 @@ def manage_day(pf: Portfolio, broker: Broker, market_state: str, daily: dict[str
     # --- 5. Käufe: nur ohne Kill-Switch und in den erlaubten Marktzuständen (C3, BUY-01, V2)
     new_on_list = _remember_watchlist(pf, watchlist, today)                     # V11: neu auf der Watchlist
     entry_cfg = P("implementation", "entry", default={})
-    if pf.halted or market_state not in entry_cfg.get("market_states", ["confirmed_uptrend"]):
+    brake = index_brake and entry_cfg.get("index_brake", False)
+    if pf.halted or brake or market_state not in entry_cfg.get("market_states", ["confirmed_uptrend"]):
         if pf.halted and (pf.swap_buys or (watchlist is not None and not watchlist.empty)):
             _event(events, "buys_blocked", "-", rule="C3")
+        elif brake and (pf.swap_buys or (watchlist is not None and not watchlist.empty)):
+            _event(events, "buys_blocked", "-", rule="V12", note="SPY unter fallender 200-Tage-Linie")
         pf.swap_buys.clear()
         return events
 

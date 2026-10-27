@@ -47,6 +47,9 @@ def render() -> None:
         _config(root)
 
 
+LIGHTS = {"green": "🟢", "yellow": "🟡", "red": "🔴"}      # Ampel der Messlatte (Vorsprung, Sharpe, DD, Zeiträume, 3 J.)
+
+
 def _compare(root: str, stems: list[str]) -> None:
     """Vergleich aller Backtest-Läufe (Varianten mit --set): Kennzahlen aus <name>.summary.json."""
     def f(x):                                # ältere Läufe: Zahlen teils als Text gespeichert ("14.9")
@@ -63,16 +66,23 @@ def _compare(root: str, stems: list[str]) -> None:
         st_, spy, tr, meta = sm.get("strategy", {}), sm.get("spy", {}), sm.get("trades", {}) or {}, sm.get("meta", {})
         st_, spy, tr = ({k: f(v) for k, v in d.items()} for d in (st_, spy, tr))
         changes = ", ".join(o.split(".")[-1] for o in meta.get("overrides", [])) or "–"
+        bm = sm.get("benchmark") or {}                     # Messlatte (docs/FAHRPLAN.md); fehlt bei älteren Läufen
+        per = bm.get("periods") or {}
+        lights = "".join(LIGHTS.get(bm.get("lights", {}).get(k), "") for k in
+                         ("excess", "sharpe", "drawdown", "periods", "rolling3y")) + (" ✅" if bm.get("passed") else "")
         rows.append([(ui.esc(s), ""), (f"{meta.get('start', '–')} – {meta.get('end', '–')}", "mut"),
                      (ui.pct(st_.get("cagr_pct")), ui.cls(st_.get("cagr_pct"))), ui.pct(spy.get("cagr_pct")),
+                     (ui.pct(f(bm.get("excess_pa"))), ui.cls(f(bm.get("excess_pa")))),
+                     ui.pct(f(per.get("bis 2021", {}).get("cagr"))), ui.pct(f(per.get("ab 2022", {}).get("cagr"))),
                      (ui.pct(st_.get("max_dd_pct")), "dn"), ui.num(tr.get("n"), 0), ui.pct(tr.get("hit_pct"), 0, False),
                      ui.num(tr.get("win_loss_ratio"), 1), ui.pct(f(sm.get("invested_avg_pct")), 0, False),
-                     (ui.esc(str(meta.get("screen_days", "–"))), "mut"), (ui.esc(changes), "mut")])
+                     (ui.esc(str(meta.get("screen_days", "–"))), "mut"), (lights or "–", ""), (ui.esc(changes), "mut")])
     if not rows:
         return
     ui.html_panel("Backtest-Vergleich", "alle Läufe mit Bericht", ui.table(
-        ["LAUF", "ZEITRAUM", "CAGR", "SPY", "MAX DD", "TRADES", "TREFFER", "G/V", "Ø INVESTIERT", "SCREENS", "ÄNDERUNGEN"],
-        rows, left={0, 1, 9, 10}))
+        ["LAUF", "ZEITRAUM", "CAGR", "SPY", "VS. SPY", "BIS 2021", "AB 2022", "MAX DD", "TRADES", "TREFFER", "G/V",
+         "Ø INVESTIERT", "SCREENS", "MESSLATTE", "ÄNDERUNGEN"],
+        rows, left={0, 1, 12, 13, 14}))
 
 
 def _report(bt) -> None:
