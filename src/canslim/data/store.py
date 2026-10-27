@@ -181,7 +181,7 @@ def load_portfolio():
         positions[sym] = Position(**p)
     return Portfolio(positions, raw.get("pending_buys", {}), raw.get("pending_sells", {}), raw.get("exits", {}),
                      raw.get("swap_buys", {}), raw.get("equity_peak"), bool(raw.get("halted", False)),
-                     bool(raw.get("halt_saw_weak", False)))
+                     bool(raw.get("halt_saw_weak", False)), raw.get("watch_seen", {}))
 
 
 def save_portfolio(pf) -> None:
@@ -189,7 +189,8 @@ def save_portfolio(pf) -> None:
 
     out = {"positions": {s: asdict(p) for s, p in pf.positions.items()}, "pending_buys": pf.pending_buys,
            "pending_sells": pf.pending_sells, "exits": pf.exits, "swap_buys": pf.swap_buys,
-           "equity_peak": pf.equity_peak, "halted": pf.halted, "halt_saw_weak": pf.halt_saw_weak}
+           "equity_peak": pf.equity_peak, "halted": pf.halted, "halt_saw_weak": pf.halt_saw_weak,
+           "watch_seen": pf.watch_seen}
     tmp = _portfolio_file().with_suffix(".tmp")
     tmp.write_text(json.dumps(out, default=str, indent=1))
     tmp.replace(_portfolio_file())            # atomar: kein halb geschriebener Zustand

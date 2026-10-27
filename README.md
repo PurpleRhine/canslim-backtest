@@ -86,6 +86,16 @@ und 26/52 Wochen stur halten (V10). Standard in `params.yaml` bleibt das Buch.
 systemd-run --unit canslim-v4 -p OOMPolicy=continue --uid=canslim --working-directory=/opt/canslim-system sh deploy/backtest_v4.sh
 ```
 
+### Backtests v5: Strategie L mit Tausch von Verlustpositionen (V11)
+
+Wie v4L_lang. Zusätzlich: Ist das Portfolio voll und kommt eine Aktie **neu** auf die Watchlist, wird die Position mit
+dem größten Verlust seit Kauf komplett verkauft und der Neue am Folgetag gekauft (höchstens ein Tausch je Tag).
+`v5L_tausch` tauscht jede Position im Minus, `v5L_tausch_m5` erst ab −5 %.
+
+```bash
+systemd-run --unit canslim-v5 -p OOMPolicy=continue --uid=canslim --working-directory=/opt/canslim-system sh deploy/backtest_v5.sh
+```
+
 ### Diagnose ohne neuen Lauf: `canslim report <name>`
 
 Rechnet aus einem gespeicherten Backtest (`data/runs/<name>.*` plus `data/bars`) nach, wo Rendite liegen bleibt –

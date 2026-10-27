@@ -169,3 +169,75 @@ def test_big_winners_get_the_30_week_line(exit_):
     wk2 = weekly(ind2[["open", "high", "low", "close", "volume"]])
     pos.stop = 100.0
     assert evaluate_exit(pos, ind2, wk2)[0] == "BRK-30W_close_below_30w"
+
+
+# --------------------------------------------------------------------------- V11 Tausch von Verlierern
+def _full_book(gains: dict[str, float]):
+    """5 volle Positionen à 100 $ Einstand; gains: Symbol -> heutiger Kurs in % zum Einstand."""
+    held = {s: (200, 100.0) for s in gains}
+    pf = Portfolio({s: _pos(s, 200, 100.0, stop=80.0) for s in gains})    # Stop −20 % wie in v4/v5
+    ind = {s: _flat(100.0 * (1 + g / 100)) for s, g in gains.items()}
+    return pf, held, ind
+
+
+def _swap_setup(pf_cfg, entry):
+    pf_cfg("swap_losers", True)
+    entry("mode", "watchlist")
+    entry("market_states", ["confirmed_uptrend", "uptrend_under_pressure", "correction"])
+
+
+def test_new_watchlist_stock_replaces_the_biggest_loser(pf_cfg, entry):
+    _swap_setup(pf_cfg, entry)
+    pf, held, ind = _full_book({"P1": 12.0, "P2": -3.0, "P3": -9.0, "P4": 4.0, "P5": 0.5})
+    ind["NEW"] = _flat(50.0)
+    w = _watch([{"symbol": "NEW", "tier": "B", "timing": "building", "pivot": 55.0}])
+    b = Broker(equity=100_000.0, cash=0.0, held=held)
+    ev = manage_day(pf, b, "confirmed_uptrend", ind, w, DAYS[259])
+    sells = [o for o in b.orders if o[0] == "sell"]
+    assert sells == [("sell", "P3", None, "SWAP-01_loser")]                # größter Verlust, komplett
+    assert pf.swap_buys["NEW"]["mode"] == "watchlist" and any(e.get("rule") == "V11" for e in ev)
+    # Folgetag: P3 ist verkauft, der Neue wird zum Schluss + 3 % gekauft
+    held.pop("P3")
+    b2 = Broker(equity=100_000.0, cash=20_000.0, held=held)
+    manage_day(pf, b2, "confirmed_uptrend", {**ind, "NEW": _flat(50.0, 261)}, w, DAYS[260])
+    assert [(o[1], o[3]) for o in _buys(b2)] == [("NEW", "swap")] and _buys(b2)[0][4] == pytest.approx(51.5)
+
+
+def test_no_swap_without_loser_or_when_stock_is_not_new(pf_cfg, entry):
+    _swap_setup(pf_cfg, entry)
+    w = _watch([{"symbol": "NEW", "tier": "A", "timing": "near_pivot", "pivot": 50.0}])
+    pf, held, ind = _full_book({"P1": 1.0, "P2": 2.0, "P3": 3.0, "P4": 4.0, "P5": 0.5})   # alle im Plus
+    ind["NEW"] = _flat(50.0)
+    b = Broker(equity=100_000.0, cash=0.0, held=held)
+    manage_day(pf, b, "confirmed_uptrend", ind, w, DAYS[259])
+    assert not [o for o in b.orders if o[0] == "sell"]
+    pf, held, ind = _full_book({"P1": -5.0, "P2": 2.0, "P3": 3.0, "P4": 4.0, "P5": 0.5})
+    ind["NEW"] = _flat(50.0)
+    pf.watch_seen["NEW"] = (DAYS[259] - pd.Timedelta(days=3)).date().isoformat()   # stand schon auf der Liste
+    b = Broker(equity=100_000.0, cash=0.0, held=held)
+    manage_day(pf, b, "confirmed_uptrend", ind, w, DAYS[259])
+    assert not [o for o in b.orders if o[0] == "sell"]
+
+
+def test_at_most_one_loser_swap_per_day_and_threshold(pf_cfg, entry):
+    _swap_setup(pf_cfg, entry)
+    pf, held, ind = _full_book({"P1": -1.0, "P2": -2.0, "P3": -9.0, "P4": -4.0, "P5": -6.0})
+    ind.update({"N1": _flat(50.0), "N2": _flat(60.0)})
+    w = _watch([{"symbol": "N1", "tier": "A"}, {"symbol": "N2", "tier": "A", "rs_rating": 85}])
+    b = Broker(equity=100_000.0, cash=0.0, held=held)
+    manage_day(pf, b, "confirmed_uptrend", ind, w, DAYS[259])
+    assert [o[1] for o in b.orders if o[0] == "sell"] == ["P3"]           # nur ein Tausch je Tag
+    pf_cfg("swap_loser_below_pct", -10)
+    pf, held, ind = _full_book({"P1": -1.0, "P2": -2.0, "P3": -9.0, "P4": -4.0, "P5": -6.0})
+    ind.update({"N1": _flat(50.0)})
+    b = Broker(equity=100_000.0, cash=0.0, held=held)
+    manage_day(pf, b, "confirmed_uptrend", ind, _watch([{"symbol": "N1", "tier": "A"}]), DAYS[259])
+    assert not [o for o in b.orders if o[0] == "sell"]                     # keiner unter −10 %
+
+
+def test_stop_follows_the_average_price_after_an_add(exit_):
+    exit_("stop_loss_pct", 20)
+    pf = Portfolio({"AAA": _pos("AAA", 100, 100.0, stop=80.0)})
+    b = Broker(equity=100_000.0, cash=50_000.0, held={"AAA": (150, 110.0)})   # Nachkauf: Ø 110
+    manage_day(pf, b, "confirmed_uptrend", {"AAA": _flat(112.0)}, None, DAYS[259])
+    assert pf.positions["AAA"].stop == pytest.approx(88.0)                 # −20 % vom neuen Durchschnitt

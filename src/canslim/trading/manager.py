@@ -49,6 +49,7 @@ class Portfolio:
     equity_peak: float | None = None                              # C3
     halted: bool = False                                          # C3: Kill-Switch aktiv
     halt_saw_weak: bool = False                                   # V6: seit dem Kill-Switch war der Markt schwach
+    watch_seen: dict[str, str] = field(default_factory=dict)      # V11: Symbol -> letzter Tag auf der Watchlist
 
 
 def _event(events: list[dict], kind: str, symbol: str, **kw) -> None:
@@ -85,7 +86,8 @@ def reconcile(pf: Portfolio, held: dict[str, dict], today: pd.Timestamp, events:
             pf.positions[sym] = pos
             pf.exits.pop(sym, None)
         elif abs(h["qty"] - pos.shares) > 1e-9:
-            if h["qty"] > pos.shares:
+            added = h["qty"] > pos.shares
+            if added:
                 pos.adds += 1
                 pf.pending_buys.pop(sym, None)
                 _event(events, "add_filled", sym, qty=h["qty"] - pos.shares)
@@ -93,6 +95,9 @@ def reconcile(pf: Portfolio, held: dict[str, dict], today: pd.Timestamp, events:
                 _event(events, "trim_filled", sym, qty=pos.shares - h["qty"],
                        reason=pf.pending_sells.get(sym, "unbekannt"))
             pos.shares, pos.entry_price = h["qty"], h["avg_entry_price"]
+            if added and pos.stop is not None and pos.stop < pos.entry_price:
+                # Nachkauf: Stop-Abstand gilt ab dem neuen Durchschnittspreis (sonst > 8 % bzw. > 20 % Verlust)
+                pos.stop = max(pos.stop, initial_stop(pos.entry_price))
             pos.stop_sent = None                       # Stop muss die neue Stückzahl abdecken
     for sym in [s for s in pf.positions if s not in held]:
         pos = pf.positions.pop(sym)
@@ -241,6 +246,7 @@ def manage_day(pf: Portfolio, broker: Broker, market_state: str, daily: dict[str
                    note="restliche Positionen mit Breakeven-Schutz bleiben", rule="D2")
 
     # --- 5. Käufe: nur ohne Kill-Switch und in den erlaubten Marktzuständen (C3, BUY-01, V2)
+    new_on_list = _remember_watchlist(pf, watchlist, today)                     # V11: neu auf der Watchlist
     entry_cfg = P("implementation", "entry", default={})
     if pf.halted or market_state not in entry_cfg.get("market_states", ["confirmed_uptrend"]):
         if pf.halted and (pf.swap_buys or (watchlist is not None and not watchlist.empty)):
@@ -273,7 +279,16 @@ def manage_day(pf: Portfolio, broker: Broker, market_state: str, daily: dict[str
 
     # Kandidaten in fester Rangfolge (A4): Tausch-Käufe, Rückkäufe, dann Breakouts
     cands: list[dict] = []
-    for sym, sw in list(pf.swap_buys.items()):                                   # E1, Tag 2
+    for sym, sw in list(pf.swap_buys.items()):                                   # E1 / V11, Tag 2
+        if sw.get("mode") == "watchlist":                                        # V11: ohne Kaufzone, wie V1
+            close = close_of(sym)
+            if close is not None:
+                up_w = 1 + float(entry_cfg.get("watchlist_limit_above_close_pct", 3)) / 100
+                cands.append({"symbol": sym, "pivot": sw.get("pivot"), "limit": close * up_w, "reason": "swap",
+                              "tier": sw.get("tier", "B"), "rule": "V11"})
+            else:
+                _event(events, "swap_buy_dropped", sym, close=close, rule="V11")
+            continue
         close, piv = close_of(sym), float(sw["pivot"])
         if close is not None and piv < close <= piv * (1 + chase):
             cands.append({"symbol": sym, "pivot": piv, "limit": piv * (1 + chase), "reason": "swap",
@@ -303,6 +318,7 @@ def manage_day(pf: Portfolio, broker: Broker, market_state: str, daily: dict[str
             pivot = row.get("pivot")
             breakouts.append({"symbol": sym, "pivot": float(pivot) if pd.notna(pivot) else None,
                               "limit": close * up, "reason": "watchlist", "tier": row["tier"], "rule": "V1",
+                              "new": sym in new_on_list,
                               "key": (row["tier"] != "A", -_num(row.get("rs_rating"), 0),
                                       _num(row.get("group_rank"), 10_000))})
     elif watchlist is not None and not watchlist.empty:
@@ -323,6 +339,7 @@ def manage_day(pf: Portfolio, broker: Broker, market_state: str, daily: dict[str
     cands += sorted(breakouts, key=lambda c: c["key"])
 
     max_group = int(cfg.get("max_per_group", 2))
+    loser_swaps = 1 if cfg.get("swap_losers", False) else 0                      # V11: höchstens ein Tausch je Tag
     for c in cands:
         sym = c["symbol"]
         if sym in pf.positions or sym in pf.pending_buys:
@@ -339,6 +356,10 @@ def manage_day(pf: Portfolio, broker: Broker, market_state: str, daily: dict[str
         size = min(equity * buy_pct(None) / 100, available)
         if used >= n_max or size < min_buy:
             if c["tier"] == "A" and c["reason"] == "breakout" and _swap(pf, broker, daily, today, events, c):
+                continue
+            if (used >= n_max and loser_swaps and c["reason"] == "watchlist" and c.get("new")
+                    and _swap_loser(pf, broker, daily, today, events, c, float(cfg.get("swap_loser_below_pct", 0)))):
+                loser_swaps -= 1
                 continue
             _event(events, "skipped_no_slot" if used >= n_max else "skipped_no_cash", sym,
                    positions=used, max_positions=n_max, cash=round(available, 2))
@@ -357,6 +378,49 @@ def manage_day(pf: Portfolio, broker: Broker, market_state: str, daily: dict[str
                    pct_of_equity=round(qty * c["limit"] / equity * 100, 1),
                    planned_stop=round(initial_stop(min(close, c["limit"])), 2))   # LOSS-07: Stop vor dem Kauf
     return events
+
+
+def _remember_watchlist(pf: Portfolio, watchlist: pd.DataFrame | None, today: pd.Timestamp,
+                        gap_days: int = 30) -> set[str]:
+    """V11: Welche Watchlist-Aktien sind heute NEU (erster Tag auf der Liste oder > 30 Tage nicht darauf)?
+    Merkt sich danach alle heutigen Watchlist-Aktien; Einträge älter als 90 Tage fallen weg."""
+    if watchlist is None or watchlist.empty:
+        return set()
+    w = watchlist[watchlist["tier"].isin(["A", "B"]) & watchlist["timing"].isin(["near_pivot", "building"])]
+    new = set()
+    for sym in w["symbol"]:
+        last = pf.watch_seen.get(sym)
+        if last is None or (today - pd.Timestamp(last)).days > gap_days:
+            new.add(sym)
+        pf.watch_seen[sym] = today.date().isoformat()
+    for sym in [s for s, d in pf.watch_seen.items() if (today - pd.Timestamp(d)).days > 90]:
+        pf.watch_seen.pop(sym)
+    return new
+
+
+def _swap_loser(pf: Portfolio, broker: Broker, daily: dict[str, pd.DataFrame], today: pd.Timestamp,
+                events: list[dict], cand: dict, below_pct: float) -> bool:
+    """V11: Portfolio voll und eine Aktie ist NEU auf der Watchlist -> die Position mit dem größten Verlust seit
+    Kauf (Ergebnis < below_pct, Standard 0 %) komplett verkaufen; der Neue wird am nächsten Tag gekauft."""
+    losers = []
+    for sym, pos in pf.positions.items():
+        ind = daily.get(sym)
+        if sym in pf.pending_sells or ind is None or ind.empty or ind.index[-1] != today:
+            continue
+        gain = (float(ind["close"].iloc[-1]) / pos.entry_price - 1) * 100
+        if gain < below_pct:
+            losers.append((gain, sym))
+    if not losers:
+        return False
+    gain, sym = min(losers)
+    if not _order(events, sym, broker.sell, sym, None, "SWAP-01_loser"):
+        return False
+    pf.pending_sells[sym] = "SWAP-01_loser"
+    pf.swap_buys[cand["symbol"]] = {"pivot": cand["pivot"], "date": today.date().isoformat(), "tier": cand["tier"],
+                                    "mode": "watchlist"}
+    _event(events, "sell", sym, reason="SWAP-01_loser", gain_pct=round(gain, 1), for_symbol=cand["symbol"],
+           rule="V11")
+    return True
 
 
 def _swap(pf: Portfolio, broker: Broker, daily: dict[str, pd.DataFrame], today: pd.Timestamp,

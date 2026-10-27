@@ -342,7 +342,7 @@ EXIT_LABELS = {
     "BRK-06": "Schluss unter 10-Wochen-Linie mit Volumen", "WEAK-05": "Rückgang vom Hoch", "WEAK-06": "RS fällt unter 70",
     "SELL-01": "größter Tagesanstieg (Climax)", "SELL-02": "höchstes Volumen (Climax)", "SELL-03": "Erschöpfungslücke",
     "SELL-04": "Climax-Lauf", "SELL-05": "Railroad Tracks", "SELL-10": "weit über der 200-Tage-Linie",
-    "TIME-01": "Zeit-Ausstieg (V8)", "BRK-30W": "Wochenschluss unter 30-Wochen-Linie (V9)",
+    "TIME-01": "Zeit-Ausstieg (V8)", "SWAP-01": "Tausch gegen neue Watchlist-Aktie (V11)", "BRK-30W": "Wochenschluss unter 30-Wochen-Linie (V9)",
     "B2": "Teilverkauf über 60 % Gewicht", "C3": "Notbremse (−25 % vom Hoch)", "D2": "Cash-Quote in der Korrektur",
 }
 
