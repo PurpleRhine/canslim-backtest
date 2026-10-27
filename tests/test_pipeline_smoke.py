@@ -55,3 +55,29 @@ def test_stock_without_finished_base_is_never_tier_a_or_b():
     res = screen_universe(idx[-1], ind, rs, "confirmed_uptrend", allow_missing_must=True)
     assert res.loc[0, "timing"] == "no_base"
     assert res.loc[0, "tier"] not in ("A", "B") and "B-02" in res.loc[0, "must_failed"]
+
+
+def test_screen_with_prepared_data_equals_plain_screen():
+    """Backtest-Abkürzung (screener.Prepared): gleicher Screen wie ohne – an vielen Stichtagen."""
+    import pandas as pd
+
+    from canslim.data.prices import SyntheticPriceProvider
+    from canslim.pipeline.runs import demo_sic_map
+    from canslim.screen.groups import group_table
+    from canslim.screen.screener import Prepared, screen_universe
+    from canslim.screen.technicals import add_indicators, rs_line, rs_ratings
+
+    bars = SyntheticPriceProvider(n_symbols=40, days=700).get_bars()
+    stocks = {s: b.astype("float32") for s, b in bars.items() if s not in ("SPY", "QQQ", "DIA")}
+    ind = {s: add_indicators(b) for s, b in stocks.items()}
+    rs = rs_ratings(pd.DataFrame({s: b["close"] for s, b in stocks.items()}))
+    rsl = {s: rs_line(stocks[s]["close"], bars["SPY"]["close"]) for s in stocks}
+    sic = demo_sic_map(list(stocks))
+    prep = Prepared(ind)
+    for d in bars["SPY"].index[320::37]:
+        g0, g1 = group_table(d, ind, sic), group_table(d, ind, sic, prepared=prep)
+        pd.testing.assert_frame_equal(g0.table, g1.table)
+        a = screen_universe(d, ind, rs, "confirmed_uptrend", None, rsl, allow_missing_must=True, groups=g0)
+        b = screen_universe(d, ind, rs, "confirmed_uptrend", None, rsl, allow_missing_must=True, groups=g1,
+                            prepared=prep)
+        pd.testing.assert_frame_equal(a, b)

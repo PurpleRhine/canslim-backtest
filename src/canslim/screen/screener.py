@@ -7,6 +7,7 @@ from __future__ import annotations
 import logging
 from typing import Callable
 
+import numpy as np
 import pandas as pd
 
 from canslim.config import P
@@ -14,8 +15,8 @@ from canslim.screen import bases as B
 from canslim.screen.fundamentals import FundamentalResult, evaluate_fundamentals
 from canslim.screen.groups import GroupTable, group_checks
 from canslim.screen.ranking import is_buy_candidate, rank
-from canslim.screen.technicals import weekly
-from canslim.screen.universe import universe_filter
+from canslim.screen.technicals import WEEK_COLS, week_label, weekly, weekly_upto
+from canslim.screen.universe import universe_filter, universe_mask
 
 log = logging.getLogger(__name__)
 
@@ -34,44 +35,107 @@ def base_window(ind: pd.DataFrame) -> pd.DataFrame:
     return ind.loc[start:]
 
 
+class Prepared:
+    """Einmal vorberechnet für viele Stichtage (Backtest): Universumsfilter je Tag, Schlusskurse, Wochenbalken der
+    ganzen Historie. Screen und Gruppen-Tabelle liefern damit dieselben Ergebnisse wie ohne, müssen aber nicht je
+    Stichtag jede Aktie ausschneiden, filtern und in Wochen umrechnen."""
+
+    def __init__(self, indicators: dict[str, pd.DataFrame], exchanges: dict[str, str] | None = None):
+        exchanges = exchanges or {}
+        self.indicators = indicators
+        self.dates = {s: i.index.to_numpy() for s, i in indicators.items()}
+        self.universe = {s: universe_mask(i, exchanges.get(s)) for s, i in indicators.items()}
+        self.close = {s: i["close"].to_numpy() for s, i in indicators.items()}
+        self._weekly: dict[str, pd.DataFrame] = {}
+
+    def pos(self, symbol: str, as_of: pd.Timestamp) -> int:
+        """Zeile des letzten Handelstags <= as_of (-1: keiner)."""
+        return int(np.searchsorted(self.dates[symbol], np.datetime64(as_of), side="right")) - 1
+
+    @staticmethod
+    def cutoff(as_of: pd.Timestamp) -> np.datetime64:
+        """Ältester noch aktueller Kurstag: höchstens 5 Tage vor dem Stichtag (sonst z. B. delistet) – wie im Screen."""
+        return np.datetime64(as_of - pd.Timedelta(days=5))
+
+    def recent(self, symbol: str, p: int, cutoff: np.datetime64) -> bool:
+        return p >= 0 and self.dates[symbol][p] >= cutoff
+
+    def _wk(self, symbol: str) -> pd.DataFrame:
+        wf = self._weekly.get(symbol)
+        if wf is None:
+            wf = self._weekly[symbol] = weekly(self.indicators[symbol][WEEK_COLS])
+        return wf
+
+    def weekly_done(self, symbol: str, as_of: pd.Timestamp) -> pd.DataFrame:
+        """Abgeschlossene Wochen vor der Woche von as_of (Ausschnitt, keine Kopie) – für bases.detect_base_done."""
+        wf = self._wk(symbol)
+        k = int(wf.index.searchsorted(week_label(as_of), side="left"))
+        return wf.iloc[:k]
+
+    def weekly_upto(self, symbol: str, daily_upto: pd.DataFrame) -> pd.DataFrame:
+        """= weekly(daily_upto), aus den einmal gerechneten Wochen der ganzen Historie (technicals.weekly_upto)."""
+        if symbol not in self.indicators:
+            return weekly(daily_upto[WEEK_COLS])
+        return weekly_upto(self._wk(symbol), daily_upto)
+
+
 def screen_universe(as_of: pd.Timestamp, indicators: dict[str, pd.DataFrame], rs: pd.DataFrame,
                     market_state: str, fundamentals_fn: FundamentalsFn | None = None,
                     rs_lines: dict[str, pd.DataFrame] | None = None,
                     exchanges: dict[str, str] | None = None,
                     allow_missing_must: bool | None = None,
-                    groups: GroupTable | None = None) -> pd.DataFrame:
+                    groups: GroupTable | None = None, prepared: Prepared | None = None) -> pd.DataFrame:
     """indicators: je Symbol Indikator-DataFrame (technicals.add_indicators), ungeschnitten.
     rs: RS-Ratings (Datum x Symbol). Es wird strikt nur auf Daten <= as_of zugegriffen.
     exchanges: Symbol -> Börse (für den NYSE-Mindestpreis); fehlt sie, gilt der Nasdaq-Wert.
     groups: Industriegruppen zum Stichtag (groups.group_table); None -> G-Regeln nicht geprüft.
-    allow_missing_must: None -> config implementation.ranking.allow_missing_must."""
+    allow_missing_must: None -> config implementation.ranking.allow_missing_must.
+    prepared: vorberechnete Daten (Backtest) – gleiches Ergebnis, schneller."""
     L = P("canslim_params", "L_leader", default={})
     if allow_missing_must is None:
         allow_missing_must = bool(P("implementation", "ranking", "allow_missing_must", default=False))
     exchanges = exchanges or {}
     rows = []
-    rs_today = rs.loc[:as_of].iloc[-1] if len(rs.loc[:as_of]) else pd.Series(dtype=float)
+    rs_row = rs.loc[:as_of]
+    # als dict: Nachschlagen je Aktie viel schneller als Series.get (gleiche Werte, NaN bleibt NaN)
+    last_rs = rs_row.iloc[-1] if len(rs_row) else pd.Series(dtype=float)
+    rs_today = dict(zip(last_rs.index, last_rs.to_numpy()))       # numpy-Werte behalten (Spaltentyp wie zuvor)
     bull = market_state != "correction"
 
+    rs_min = L.get("rs_rating_min", 80)
+    cutoff = Prepared.cutoff(as_of)
+
     def one(sym: str, ind_full: pd.DataFrame) -> dict | None:
-        ind = ind_full.loc[:as_of]
-        if len(ind) == 0 or ind.index[-1] < as_of - pd.Timedelta(days=5):
-            return None  # kein aktueller Kurs (z. B. delistet)
-        uni = universe_filter(ind, exchanges.get(sym))
-        if not uni["pass"]:
+        # L-01 ist ein harter Filter und kostet nur einen Nachschlag: zuerst prüfen (die meisten Aktien scheitern hier;
+        # jeder andere Ausschluss liefert ebenfalls None, das Ergebnis ist also dasselbe)
+        rs_val = rs_today.get(sym)
+        if pd.notna(rs_val) and rs_val < rs_min:
             return None
-        last = ind.iloc[-1]
+        if prepared is not None and sym in prepared.dates:
+            p = prepared.pos(sym, as_of)
+            if not prepared.recent(sym, p, cutoff) or not prepared.universe[sym][p]:
+                return None
+            ind = ind_full.iloc[: p + 1]
+            last = {c: ind_full[c].to_numpy()[p] for c in ("close", "pct_off_high", "vol_pct_vs_avg")}
+        else:
+            ind = ind_full.loc[:as_of]
+            if len(ind) == 0 or ind.index[-1] < as_of - pd.Timedelta(days=5):
+                return None  # kein aktueller Kurs (z. B. delistet)
+            if not universe_filter(ind, exchanges.get(sym))["pass"]:
+                return None
+            last = ind.iloc[-1]
         checks: dict[str, bool | None] = {"U-universe": True}
 
         # --- L (billig, deshalb vor den Fundamentaldaten)
-        rs_val = rs_today.get(sym)
-        checks["L-01"] = None if pd.isna(rs_val) else bool(rs_val >= L.get("rs_rating_min", 80))
-        if checks["L-01"] is False:
-            return None  # harter Filter, spart Rechenzeit
+        checks["L-01"] = None if pd.isna(rs_val) else bool(rs_val >= rs_min)
         checks["L-01bull"] = None if pd.isna(rs_val) else bool(rs_val >= L.get("rs_rating_bull_market_min", 85))
         if rs_lines and sym in rs_lines:
-            rl = rs_lines[sym].loc[:as_of]
-            checks["L-05_rs_line_high"] = bool(rl["rs_line_new_high"].iloc[-1]) if len(rl) else None
+            rl = rs_lines[sym]
+            if prepared is not None and sym in prepared.dates and len(rl) == len(ind_full):   # gleiche Tage
+                checks["L-05_rs_line_high"] = bool(rl["rs_line_new_high"].to_numpy()[p])
+            else:
+                rl = rl.loc[:as_of]
+                checks["L-05_rs_line_high"] = bool(rl["rs_line_new_high"].iloc[-1]) if len(rl) else None
         checks["N-02_near_high"] = bool(last["pct_off_high"] >= -15) if pd.notna(last["pct_off_high"]) else None
 
         # --- G (Industriegruppe: Rang und Bestätigung durch andere starke Gruppenmitglieder)
@@ -87,7 +151,10 @@ def screen_universe(as_of: pd.Timestamp, indicators: dict[str, pd.DataFrame], rs
                 checks.setdefault(k, None)
 
         # --- Base (nur das Fenster, das detect_base braucht: schneller bei langer Historie, gleiches Ergebnis)
-        base = B.detect_base(weekly(base_window(ind)[["open", "high", "low", "close", "volume"]]))
+        if prepared is not None and sym in prepared.dates:
+            base = B.detect_base_done(prepared.weekly_done(sym, as_of))
+        else:
+            base = B.detect_base(weekly(base_window(ind)[WEEK_COLS]))
         checks.update({k: v for k, v in base.checks.items()})
         if not base.found:
             checks["B-02"] = False  # keine fertige Base (z. B. Kurs macht noch neue Tiefs) -> kein Tier A/B

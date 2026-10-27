@@ -104,3 +104,29 @@ def test_fundamentals_are_cached_until_a_new_filing_arrives(monkeypatch):
     b = src("X", pd.Timestamp("2025-07-31"))          # keine neue Einreichung -> gleiches Ergebnis aus dem Cache
     c = src("X", pd.Timestamp("2025-08-01"))          # neue Einreichung am Stichtag -> neu rechnen
     assert a == b == 1 and c == 2 and len(calls) == 2
+
+
+def test_fast_period_pick_and_yoy_equal_the_pandas_versions():
+    """Backtest-Beschleunigung: _pick_per_period (numpy) und yoy_growth (Binärsuche) liefern dasselbe wie die
+    ursprünglichen pandas-Fassungen – auch bei gleichen Einreichungstagen, fehlenden Werten und anderer Zeiteinheit."""
+    import numpy as np
+
+    from canslim.data.edgar import _pick_per_period, _pick_per_period_pandas
+    from canslim.screen.fundamentals import _yoy_growth_loop, yoy_growth
+
+    rng = np.random.default_rng(1)
+    cols = ["start", "end", "value", "known_since"]
+    for it in range(300):
+        k = int(rng.integers(1, 40))
+        ends = pd.to_datetime("2015-03-31") + pd.to_timedelta(rng.integers(0, 10, k) * 91, unit="D")
+        starts = ends - pd.to_timedelta(rng.choice([89, 90, 364], k), unit="D")
+        filed = pd.to_datetime("2015-05-01") + pd.to_timedelta(rng.integers(0, 8, k) * 30, unit="D")
+        df = pd.DataFrame({"metric": "eps_diluted", "prio": rng.integers(0, 3, k).astype("int8"), "start": starts,
+                           "end": ends, "days": (ends - starts).days.astype("float32"),
+                           "value": np.where(rng.random(k) < 0.05, np.nan, rng.normal(1, 1, k).round(2)), "filed": filed})
+        if it % 3 == 0:
+            df = df.astype({"start": "datetime64[s]", "end": "datetime64[s]", "filed": "datetime64[s]"})
+        pd.testing.assert_frame_equal(_pick_per_period(df)[cols].reset_index(drop=True),
+                                      _pick_per_period_pandas(df)[cols].reset_index(drop=True))
+        q = df.drop_duplicates("end").set_index("end")["value"]
+        pd.testing.assert_series_equal(yoy_growth(q), _yoy_growth_loop(q.dropna().sort_index()))

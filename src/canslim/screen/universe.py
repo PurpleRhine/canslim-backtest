@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 
 from canslim.config import P
@@ -32,3 +33,22 @@ def universe_filter(ind: pd.DataFrame, exchange: str | None = None) -> dict:
     if pd.isna(last["dollar_vol_avg"]) or last["dollar_vol_avg"] < impl.get("min_avg_dollar_volume", 5_000_000):
         reasons.append("Ø-Dollarvolumen zu gering")
     return {"pass": not reasons, "reasons": reasons}
+
+
+def universe_mask(ind: pd.DataFrame, exchange: str | None = None) -> np.ndarray:
+    """universe_filter für JEDEN Tag auf einmal (Backtest): Element i = Ergebnis von
+    universe_filter(ind.iloc[:i + 1], exchange)["pass"]. Gleiche Regeln, nur vektorisiert."""
+    u = P("canslim_params", "universe", default={})
+    impl = P("implementation", "universe", default={})
+    min_price = impl.get("min_price_usd")
+    if min_price is None:
+        min_price = u.get("min_price_nyse", 20) if (exchange or "").upper() == "NYSE" else u.get("min_price_nasdaq", 15)
+    price = (ind["price_raw"] if "price_raw" in ind else ind["close"]).to_numpy(dtype=float)
+    shares = (ind["avg_vol_shares"] if "avg_vol_shares" in ind else ind["avg_vol"]).to_numpy(dtype=float)
+    dollar = ind["dollar_vol_avg"].to_numpy(dtype=float)
+    with np.errstate(invalid="ignore"):
+        ok = ((price >= min_price) & (price <= u.get("max_price", 300) * 3)
+              & (shares >= impl.get("min_avg_volume_shares", 300_000))           # NaN -> False wie pd.isna
+              & (dollar >= impl.get("min_avg_dollar_volume", 5_000_000)))
+    ok[: min(199, len(ok))] = False                                             # < 200 Tage Historie
+    return ok

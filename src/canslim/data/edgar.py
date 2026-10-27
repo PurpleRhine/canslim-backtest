@@ -22,6 +22,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import requests
 
@@ -152,7 +153,42 @@ def _known_as_of(df: pd.DataFrame, as_of: pd.Timestamp | None) -> pd.DataFrame:
 
 def _pick_per_period(df: pd.DataFrame) -> pd.DataFrame:
     """Pro Periode: bester Tag (prio) und dann der zuletzt eingereichte Wert (Restatements, die bis
-    zum Stichtag bekannt waren). 'known_since' = erstes Einreichungsdatum dieser Periode."""
+    zum Stichtag bekannt waren). 'known_since' = erstes Einreichungsdatum dieser Periode.
+
+    numpy-Fassung (Backtest: viele Tausend Aufrufe); Ergebnis gleich _pick_per_period_pandas in den Spalten,
+    die gelesen werden (start, end, value, known_since) – gleiche Sortierung (quicksort wie pandas.sort_values),
+    gleiche Wahl bei Gleichstand, NaN-Werte wie groupby().last() übersprungen. Test: test_fundamentals.py."""
+    if df.empty:
+        return df
+    start, end, filed = (df[c].to_numpy() for c in ("start", "end", "filed"))   # Zeiteinheit wie gespeichert
+    if (start.dtype != end.dtype or start.dtype.kind != "M" or filed.dtype.kind != "M"
+            or np.isnat(start).any() or np.isnat(end).any() or np.isnat(filed).any()):
+        return _pick_per_period_pandas(df)                 # fehlende Periodengrenzen: groupby verwirft sie
+    prio = df["prio"].to_numpy()
+    value = df["value"].to_numpy(dtype=float)
+    s_i, e_i = start.view("int64"), end.view("int64")
+    # Gruppen (start, end) in sortierter Reihenfolge wie groupby(sort=True)
+    keys = np.stack([s_i, e_i], axis=1)
+    uniq, inv = np.unique(keys, axis=0, return_inverse=True)
+    inv = inv.ravel()
+    g = len(uniq)
+    first_filed = np.full(g, np.iinfo(np.int64).max, dtype=np.int64)
+    np.minimum.at(first_filed, inv, filed.view("int64"))
+    best = np.full(g, np.iinfo(prio.dtype).max if prio.dtype.kind in "iu" else np.inf, dtype=prio.dtype)
+    np.minimum.at(best, inv, prio)
+    keep = np.nonzero(prio == best[inv])[0]                 # Reihenfolge wie df[mask]
+    order = keep[np.argsort(filed[keep], kind="quicksort")]  # wie sort_values("filed")
+    last_val = np.full(g, np.nan)
+    for i in order:                                          # groupby().last(): letzter Wert, NaN übersprungen
+        v = value[i]
+        if v == v:
+            last_val[inv[i]] = v
+    return pd.DataFrame({"start": uniq[:, 0].copy().view(start.dtype), "end": uniq[:, 1].copy().view(end.dtype),
+                         "value": last_val, "known_since": first_filed.view(filed.dtype)})
+
+
+def _pick_per_period_pandas(df: pd.DataFrame) -> pd.DataFrame:
+    """Ursprüngliche pandas-Fassung (Referenz für den Gleichheitstest, Fallback bei fehlenden Periodengrenzen)."""
     if df.empty:
         return df
     first_filed = df.groupby(["start", "end"])["filed"].min().rename("known_since")
@@ -188,8 +224,10 @@ def quarterly_series(frame: pd.DataFrame, metric: str, as_of: pd.Timestamp | Non
             }
     if not rows:  # z. B. nur Jahreswerte (20-F-Filer) -> keine Quartale
         return pd.DataFrame(columns=["value", "known_since", "derived"])
-    out = pd.DataFrame.from_dict(rows, orient="index").sort_index()
-    out.index.name = "end"
+    ends = sorted(rows)                                    # = from_dict(orient="index").sort_index(), nur schneller
+    out = pd.DataFrame({"value": [rows[e]["value"] for e in ends],
+                        "known_since": [rows[e]["known_since"] for e in ends],
+                        "derived": [rows[e]["derived"] for e in ends]}, index=pd.DatetimeIndex(ends, name="end"))
     return out
 
 

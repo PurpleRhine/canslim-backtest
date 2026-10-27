@@ -22,6 +22,23 @@ def yoy_growth(q: pd.Series) -> pd.Series:
     Wachstum nicht sinnvoll definiert -> NaN (Turnaround, separat behandeln).
     """
     q = q.dropna().sort_index()
+    if not q.index.is_unique or not isinstance(q.index, pd.DatetimeIndex):
+        return _yoy_growth_loop(q)
+    # Vorjahresquartal per Binärsuche statt je Quartal die ganze Reihe zu filtern (gleiches Ergebnis)
+    idx, vals = q.index.to_numpy(), q.to_numpy(dtype=float)
+    left = np.searchsorted(idx, idx - np.timedelta64(390, "D"), side="left")
+    right = np.searchsorted(idx, idx - np.timedelta64(340, "D"), side="right")
+    out = {}
+    for i, end in enumerate(q.index):
+        if right[i] <= left[i]:
+            continue
+        prev = vals[right[i] - 1]                       # = cand.iloc[-1]
+        out[end] = np.nan if prev <= 0 else (vals[i] / prev - 1) * 100
+    return pd.Series(out, dtype=float)
+
+
+def _yoy_growth_loop(q: pd.Series) -> pd.Series:
+    """Ursprüngliche Schleife (Referenz für den Test, Fallback bei doppelten Quartalsenden); q bereits sortiert."""
     out = {}
     for end, val in q.items():
         target = end - pd.Timedelta(days=365)

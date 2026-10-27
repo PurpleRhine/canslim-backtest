@@ -71,15 +71,25 @@ def _name(key: str, symbols: list[str], sic_map: dict[str, dict]) -> str:
 
 
 def group_table(as_of: pd.Timestamp, indicators: dict[str, pd.DataFrame], sic_map: dict[str, dict],
-                exchanges: dict[str, str] | None = None) -> GroupTable:
-    """Gruppen und Gruppenrang zum Stichtag (nur Daten <= as_of)."""
+                exchanges: dict[str, str] | None = None, prepared=None) -> GroupTable:
+    """Gruppen und Gruppenrang zum Stichtag (nur Daten <= as_of).
+    prepared: screener.Prepared (Backtest) – gleiches Ergebnis ohne jede Aktie neu auszuschneiden."""
     G = P("canslim_params", "G_groups", default={})
     ig = P("implementation", "groups", default={})
     period = int(ig.get("perf_days", 126))
     exchanges = exchanges or {}
     perf: dict[str, float] = {}
+    cutoff = prepared.cutoff(as_of) if prepared is not None else None
     for sym, ind_full in indicators.items():
         if sym not in sic_map:
+            continue
+        if prepared is not None and sym in prepared.dates:
+            p = prepared.pos(sym, as_of)
+            if p + 1 <= period or not prepared.recent(sym, p, cutoff) or not prepared.universe[sym][p]:
+                continue
+            c_now, c_then = float(prepared.close[sym][p]), float(prepared.close[sym][p - period])
+            if c_then > 0:
+                perf[sym] = (c_now / c_then - 1) * 100
             continue
         ind = ind_full.loc[:as_of]
         if len(ind) <= period or ind.index[-1] < as_of - pd.Timedelta(days=5):
@@ -119,10 +129,21 @@ def group_checks(symbol: str, gt: GroupTable | None, rs_today: pd.Series) -> tup
     key = gt.group_of(symbol) if gt else None
     if key is None or key not in gt.table.index:
         return {"G-02": None, "G-02_bottom": None, "G-05": None}, {}
-    row = gt.table.loc[key]
+    rows = gt.__dict__.get("_rows")
+    if rows is None:                                   # Tabellenzeilen einmal je Screen statt .loc je Aktie
+        rows = gt.__dict__["_rows"] = gt.table.to_dict("index")
+    row = rows[key]
     min_rs = ig.get("confirm_min_rs", P("canslim_params", "L_leader", "rs_rating_min", default=80))
-    strong = [s for s in gt.symbols_in(key)
-              if s != symbol and pd.notna(rs_today.get(s)) and rs_today.get(s) >= min_rs]
+    # Starke Mitglieder je Gruppe einmal je Screen statt je Aktie neu zählen. Der Eintrag merkt sich das
+    # rs_today-Objekt selbst (nicht seine id: die vergibt Python nach dem Löschen neu) und gilt nur dafür.
+    cache = gt.__dict__.setdefault("_strong", {})
+    hit = cache.get((key, min_rs))
+    if hit is not None and hit[0] is rs_today:
+        members = hit[1]
+    else:
+        members = [s for s in gt.symbols_in(key) if pd.notna(rs_today.get(s)) and rs_today.get(s) >= min_rs]
+        cache[(key, min_rs)] = (rs_today, members)
+    strong = [s for s in members if s != symbol]
     checks = {"G-02": bool(row["top"]), "G-02_bottom": bool(row["bottom"]),
               "G-05": len(strong) >= G.get("confirm_min_other_stocks", 1)}
     info = {"group": key, "group_name": row["name"], "group_rank": int(row["rank"]),
