@@ -45,6 +45,51 @@ def weekly(bars: pd.DataFrame) -> pd.DataFrame:
     return w
 
 
+WEEK_COLS = ["open", "high", "low", "close", "volume"]
+
+
+def week_label(d: pd.Timestamp) -> pd.Timestamp:
+    """Freitag der Woche (W-FRI) eines Tages – so beschriftet resample("W-FRI") die Woche."""
+    day = np.datetime64(d, "D")
+    wd = (day.astype("int64") + 3) % 7                  # 1970-01-01 war ein Donnerstag (Mo = 0)
+    return pd.Timestamp(day + np.timedelta64(int((4 - wd) % 7), "D"))
+
+
+def _kahan_sum(x: np.ndarray):
+    """Summe wie pandas' resample().sum(): Kahan-Summation im Datentyp der Spalte (bitgleich)."""
+    t = x.dtype.type
+    total, comp = t(0), t(0)
+    for v in x:
+        y = t(v - comp)
+        s = t(total + y)
+        comp = t((s - total) - y)
+        total = s
+    return total
+
+
+def weekly_upto(wk_full: pd.DataFrame, daily_upto: pd.DataFrame) -> pd.DataFrame:
+    """Wie weekly(daily_upto), aber aus den einmal vorberechneten Wochen wk_full = weekly(ganze Historie):
+    abgeschlossene Wochen werden übernommen, die laufende Woche nur aus den Tagen bis zum Stichtag gebildet
+    (kein Blick in die Zukunft). Viel schneller als ein resample je Stichtag."""
+    if daily_upto.empty:
+        return wk_full.iloc[:0]
+    label = week_label(daily_upto.index[-1])
+    done = wk_full.iloc[: int(wk_full.index.searchsorted(label, side="left"))]
+    cur = daily_upto.iloc[int(daily_upto.index.searchsorted(label - pd.Timedelta(days=6), side="left")):]
+    if cur.empty:
+        return done
+    o, h, l, c, v = (cur[k].to_numpy() for k in WEEK_COLS)
+    closes = np.append(done["close"].to_numpy(dtype=float)[-9:], float(c[-1]))      # Mittel in float64 wie rolling()
+    vsum = float(_kahan_sum(v))
+    vols = np.append(done["volume"].to_numpy(dtype=float)[-9:], vsum)
+    last = {"open": o[0], "high": h.max(), "low": l.min(), "close": c[-1], "volume": vsum,
+            "sma10w": closes.mean() if len(closes) >= 10 else np.nan,
+            "avg_vol10w": vols.mean() if len(vols) >= 10 else np.nan}
+    # direkt aus Arrays (pd.concat kostete ~5 ms je Aufruf); Spaltentypen wie in wk_full
+    cols = {k: np.append(done[k].to_numpy(), np.asarray(last[k], dtype=done[k].dtype)) for k in done.columns}
+    return pd.DataFrame(cols, index=done.index.append(pd.DatetimeIndex([label])))
+
+
 def rs_raw(close: pd.Series, weights: list[float] | None = None) -> pd.Series:
     weights = weights or P("implementation", "technicals", "rs_weights", default=[0.4, 0.2, 0.2, 0.2])
     r = sum(w * (close / close.shift(63 * (i + 1)) - 1) for i, w in enumerate(weights))

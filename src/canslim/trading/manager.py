@@ -144,11 +144,12 @@ def _reentry_signal(ind: pd.DataFrame, min_vol_pct: float) -> bool:
 def manage_day(pf: Portfolio, broker: Broker, market_state: str, daily: dict[str, pd.DataFrame],
                watchlist: pd.DataFrame | None, today: pd.Timestamp,
                rs_ratings: dict[str, float] | None = None,
-               groups: dict[str, str] | None = None) -> list[dict]:
+               groups: dict[str, str] | None = None, weekly_fn=None) -> list[dict]:
     """daily: Indikator-DataFrames (technicals.add_indicators) bis einschließlich heute.
     watchlist: letzter Screen (Spalten symbol, tier, timing, pivot; optional rs_rating, group, group_rank).
     rs_ratings: RS Rating je Symbol aus dem letzten Screen (WEAK-06); None -> nicht geprüft.
-    groups: Symbol -> Industriegruppe (A6); None -> keine Gruppengrenze prüfbar."""
+    groups: Symbol -> Industriegruppe (A6); None -> keine Gruppengrenze prüfbar.
+    weekly_fn(symbol, daily) -> Wochenbalken bis heute; None -> technicals.weekly (Backtest: vorberechnet, schneller)."""
     cfg = P("implementation", "portfolio", default={})
     rs_ratings = {} if rs_ratings is None else rs_ratings      # dict oder pandas Series (Backtest)
     groups = dict(groups or {})
@@ -192,7 +193,8 @@ def manage_day(pf: Portfolio, broker: Broker, market_state: str, daily: dict[str
         if close is None:
             _event(events, "no_data", sym)
             continue
-        reason, warnings = evaluate_exit(pos, ind, weekly(ind[["open", "high", "low", "close", "volume"]]),
+        wk = weekly_fn(sym, ind) if weekly_fn else weekly(ind[["open", "high", "low", "close", "volume"]])
+        reason, warnings = evaluate_exit(pos, ind, wk,
                                          market_state, rs_ratings.get(sym))
         for w in warnings:
             _event(events, "warning", sym, signal=w)

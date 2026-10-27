@@ -63,13 +63,23 @@ class EdgarFundamentals:
             log.warning("EDGAR-Auswertung %s fehlgeschlagen -> C/A fehlen", symbol, exc_info=True)
             return None
 
+    def _by_metric(self, symbol: str, f: pd.DataFrame) -> dict[str, pd.DataFrame]:
+        """Tabelle je Kennzahl einmal aufteilen (statt bei jeder Auswertung die ganze Tabelle zu filtern)."""
+        cache = self.__dict__.setdefault("_split", {})
+        parts = cache.get(symbol)
+        if parts is None:
+            parts = cache[symbol] = {str(m): g for m, g in f.groupby("metric", observed=True, sort=False)}
+        return parts
+
     def _evaluate(self, symbol: str, f: pd.DataFrame, as_of: pd.Timestamp) -> FundamentalResult:
-        eps_q = quarterly_series(f, "eps_diluted", as_of)["value"]
-        rev_q = quarterly_series(f, "revenue", as_of)["value"]
-        eps_y = annual_series(f, "eps_diluted", as_of)["value"]
-        ni_q = quarterly_series(f, "net_income", as_of)["value"]
-        pt_q = quarterly_series(f, "pretax_income", as_of)["value"]
-        eq = instant_series(f, "equity", as_of)["value"]
+        parts = self._by_metric(symbol, f)
+        part = lambda m: parts.get(m, f.iloc[:0])                       # noqa: E731
+        eps_q = quarterly_series(part("eps_diluted"), "eps_diluted", as_of)["value"]
+        rev_q = quarterly_series(part("revenue"), "revenue", as_of)["value"]
+        eps_y = annual_series(part("eps_diluted"), "eps_diluted", as_of)["value"]
+        ni_q = quarterly_series(part("net_income"), "net_income", as_of)["value"]
+        pt_q = quarterly_series(part("pretax_income"), "pretax_income", as_of)["value"]
+        eq = instant_series(part("equity"), "equity", as_of)["value"]
         ni_ttm = float(ni_q.iloc[-4:].sum()) if len(ni_q) >= 4 else None
         equity = float(eq.iloc[-1]) if len(eq) else None
         # TTM-Vorsteuermarge nur, wenn Vorsteuergewinn und Umsatz dieselben 4 Quartale abdecken

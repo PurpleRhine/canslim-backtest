@@ -33,7 +33,7 @@ from canslim.backtest.simbroker import SimBroker
 from canslim.config import P
 from canslim.market.direction import compute_market_timeline, direction_indexes
 from canslim.screen.groups import group_table
-from canslim.screen.screener import FundamentalsFn, screen_universe
+from canslim.screen.screener import FundamentalsFn, Prepared, screen_universe
 from canslim.screen.technicals import add_indicators, rs_line, rs_ratings
 from canslim.trading.manager import Portfolio, manage_day
 
@@ -217,6 +217,7 @@ def run_backtest(bars: dict[str, pd.DataFrame], cfg: BacktestConfig,
         _release_memory()
     ref_close = bars[idx_syms[0]]["close"]
     rsl = {s: rs_line(stocks[s]["close"], ref_close) for s in elig}
+    prep = Prepared(ind, exchanges)            # Universum je Tag, Wochen: einmal statt je Screen
     log.info("Indikatoren fertig nach %.0f s · RAM %.1f GB", time.time() - t0, rss_gb() or 0)
 
     dates = bars[idx_syms[0]].loc[cfg.start : cfg.end].index
@@ -244,9 +245,9 @@ def run_backtest(bars: dict[str, pd.DataFrame], cfg: BacktestConfig,
 
         if d.weekday() in cfg.screen_weekdays:
             yield_to_live_jobs()
-            groups = group_table(d, ind, sic_map, exchanges) if sic_map else None
+            groups = group_table(d, ind, sic_map, exchanges, prepared=prep) if sic_map else None
             res = screen_universe(d, ind, rs, state, fundamentals_fn, rsl, exchanges,
-                                  allow_missing_must=cfg.allow_missing_must, groups=groups)
+                                  allow_missing_must=cfg.allow_missing_must, groups=groups, prepared=prep)
             screens[d] = compact_screen(res)
             if groups is not None:
                 group_of = dict(groups.members)
@@ -264,7 +265,7 @@ def run_backtest(bars: dict[str, pd.DataFrame], cfg: BacktestConfig,
             syms |= set(watch["symbol"])
         daily = {s: ind[s].loc[:d] for s in syms if s in ind}
         rs_today = rs.loc[d] if d in rs.index else None
-        events = manage_day(pf, sim, state, daily, watch, d, rs_today, group_of)
+        events = manage_day(pf, sim, state, daily, watch, d, rs_today, group_of, weekly_fn=prep.weekly_upto)
         if events:
             journal.append({"date": d, "events": events})
 

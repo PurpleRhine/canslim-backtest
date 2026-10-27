@@ -55,6 +55,9 @@ Fundamentaldaten point-in-time aus EDGAR, **ohne Claude**. Am Ende entsteht `dat
 S&P 500, Jahre, Ausstiege je Regel mit Kursverlauf danach, Einstiege nach Merkmalen (Breakout-Volumen, Base-Tiefe, RS,
 Abstand zum Pivot …), Marktrichtung, Screening-Trichter, Fondsregeln, verpasste Gewinner und automatisch erkannte
 Auffälligkeiten. Der Bericht steht auch im Terminal (F6). Laufzeit über ~9 Jahre: einige Stunden, Speicher ~1–2 GB.
+Seit 10/2026 rechnet der Backtest Universumsfilter, Wochenbalken und Gruppen einmal vor (`screener.Prepared`), die
+Basis-Erkennung und die SEC-Auswertung auf numpy – mit bitgleichem Ergebnis (Tests vergleichen schnelle und
+ursprüngliche Fassung); ein Screen braucht etwa ein Zehntel der Zeit.
 Bekannte Verzerrung: Alpaca liefert nur heute aktive Aktien (Survivorship Bias).
 
 **Varianten vergleichen:** `--set pfad=wert` ändert Parameter nur für einen Lauf (params.yaml bleibt), z. B.
