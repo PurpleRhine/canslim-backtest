@@ -295,6 +295,10 @@ implementation:
     correction_cash_quota: true            # V5: D2 an/aus (mind. 25 % Cash in der Korrektur)
     kill_switch_auto_resume: false         # V6: C3 hebt sich selbst auf, sobald der Markt nach einer Schwächephase
                                            # wieder im bestätigten Aufwärtstrend ist (sonst nur `canslim resume`)
+    swap_losers: false                     # V11: Portfolio voll und eine Aktie ist NEU auf der Watchlist (erster Tag
+                                           # oder > 30 Tage nicht darauf) -> Position mit dem größten Verlust seit Kauf
+                                           # komplett verkaufen, der Neue wird am nächsten Tag gekauft; 1 Tausch je Tag
+    swap_loser_below_pct: 0                # V11: nur Positionen, deren Ergebnis seit Kauf unter diesem Wert liegt
   llm:
     enabled: false                         # erst einschalten, wenn API-Key gesetzt
     cheap_model: "claude-haiku-5-5"
