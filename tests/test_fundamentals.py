@@ -130,3 +130,46 @@ def test_fast_period_pick_and_yoy_equal_the_pandas_versions():
                                       _pick_per_period_pandas(df)[cols].reset_index(drop=True))
         q = df.drop_duplicates("end").set_index("end")["value"]
         pd.testing.assert_series_equal(yoy_growth(q), _yoy_growth_loop(q.dropna().sort_index()))
+
+
+def test_frozen_edgar_cache_for_backtests(tmp_path):
+    """Backtest (frozen): gespeicherte SEC-Dateien gelten unabhängig vom Alter; Firmen ohne SEC-Daten (404)
+    werden vermerkt und nicht bei jedem Lauf neu angefragt. Live: höchstens 24 h alt."""
+    import gzip
+    import json
+    import os
+    import time
+
+    import requests
+
+    from canslim.data.edgar import EdgarClient
+
+    calls = []
+
+    def fake_fetch(url):
+        calls.append(url)
+        r = requests.Response()
+        if "CIK0000000002" in url:
+            r.status_code = 404
+            r.url = url
+            r._content = b"{}"
+            r.raise_for_status()
+        r.status_code, r._content = 200, json.dumps({"facts": {"new": 1}}).encode()
+        return r
+
+    old = tmp_path / "facts_1.json.gz"
+    old.write_bytes(gzip.compress(json.dumps({"facts": {"old": 1}}).encode()))
+    week_ago = time.time() - 7 * 86400
+    os.utime(old, (week_ago, week_ago))
+    frozen = EdgarClient("Test test@example.com", cache_dir=tmp_path, frozen=True)
+    frozen.fetch = fake_fetch
+    assert frozen.company_facts(1) == {"facts": {"old": 1}} and not calls          # alt, aber gültig
+    for _ in range(2):
+        try:
+            frozen.company_facts(2)
+        except requests.HTTPError:
+            pass
+    assert len(calls) == 1 and frozen.company_facts(2) == {"facts": {}}             # 404 nur einmal gefragt
+    live = EdgarClient("Test test@example.com", cache_dir=tmp_path)
+    live.fetch = fake_fetch
+    assert live.company_facts(1) == {"facts": {"new": 1}} and len(calls) == 2         # live: neu geladen

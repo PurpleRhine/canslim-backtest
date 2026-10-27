@@ -39,7 +39,9 @@ def make_price_provider(demo: bool = False) -> PriceProvider:
     return AlpacaPriceProvider(s.alpaca_key, s.alpaca_secret, paper=s.alpaca_paper)
 
 
-def make_fundamentals():
+def make_fundamentals(frozen: bool = False):
+    """frozen=True (Backtest): gespeicherte SEC-Dateien gelten unabhängig vom Alter – der Backtest filtert ohnehin
+    point-in-time (filed <= Stichtag); nur fehlende Firmen werden geladen. Live: Dateien höchstens 24 h alt."""
     s = load_secrets()
     if not s.sec_user_agent:
         log.warning("Kein SEC_USER_AGENT -> Fundamentaldaten werden übersprungen (C/A = None)")
@@ -47,7 +49,7 @@ def make_fundamentals():
     from canslim.data.edgar import EdgarClient
     from canslim.pipeline.fundamentals_source import EdgarFundamentals
 
-    return EdgarFundamentals(EdgarClient(s.sec_user_agent))
+    return EdgarFundamentals(EdgarClient(s.sec_user_agent, frozen=frozen))
 
 
 DEMO_SIC = [("3674", "Semiconductors & Related Devices"), ("7372", "Services-Prepackaged Software"),
@@ -61,15 +63,16 @@ def demo_sic_map(symbols: list[str]) -> dict[str, dict]:
             for i, s in enumerate(sorted(symbols))}
 
 
-def load_sic_map(symbols: list[str], fundamentals=None) -> dict[str, dict]:
+def load_sic_map(symbols: list[str], fundamentals=None, refresh: bool = True) -> dict[str, dict]:
     """SIC-Codes für die Industriegruppen: aus data/sic.json, fehlende bzw. alte Einträge von der SEC
-    (eine Anfrage je Firma, ~8/s). Ohne SEC-Zugang nur der gespeicherte Stand."""
+    (eine Anfrage je Firma, ~8/s). Ohne SEC-Zugang nur der gespeicherte Stand.
+    refresh=False (Backtest): nur fehlende Firmen laden, gespeicherte Codes nicht erneuern."""
     cached = store.load_sic_map()
     if fundamentals is not None:
         max_age = pd.Timedelta(days=P("implementation", "groups", "sic_refresh_days", default=90))
         today = pd.Timestamp(market_today())
         todo = [s for s in symbols if s not in cached
-                or today - pd.Timestamp(cached[s].get("fetched", "1970-01-01")) > max_age]
+                or (refresh and today - pd.Timestamp(cached[s].get("fetched", "1970-01-01")) > max_age)]
         if todo:
             log.info("SIC-Codes: %d Firmen von der SEC laden (~%d s)", len(todo), len(todo) * 0.13)
         for i, sym in enumerate(todo, 1):
@@ -154,12 +157,12 @@ def run_backtest_with_report(start: str | None = None, end: str | None = None, d
     spy = bars["SPY"].index
     start_ts = pd.Timestamp(start) if start else spy[min(300, len(spy) - 1)]
     end_ts = pd.Timestamp(end) if end else spy[-1]
-    fund = None if demo else make_fundamentals()
+    fund = None if demo else make_fundamentals(frozen=True)       # SEC-Stand einfrieren: kein Neuladen je Lauf
     if demo:
         sic_map = demo_sic_map(list(bars))
     else:
         # alle Symbole der Kursablage: auch Aktien, die nur früher im Universum waren, brauchen ihre Gruppe
-        sic_map = load_sic_map(sorted(bars), fund)
+        sic_map = load_sic_map(sorted(bars), fund, refresh=False)
         if not sic_map:
             log.warning("Keine SIC-Codes – ohne Gruppen fehlt G-05 (MUST): höchstens Tier C, also keine Käufe.")
     cfg = BacktestConfig(start=start_ts, end=end_ts, allow_missing_must=demo, screen_weekdays=weekdays)
