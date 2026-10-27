@@ -57,7 +57,10 @@ Abstand zum Pivot …), Marktrichtung, Screening-Trichter, Fondsregeln, verpasst
 Auffälligkeiten. Der Bericht steht auch im Terminal (F6). Laufzeit über ~9 Jahre: einige Stunden, Speicher ~1–2 GB.
 Seit 10/2026 rechnet der Backtest Universumsfilter, Wochenbalken und Gruppen einmal vor (`screener.Prepared`), die
 Basis-Erkennung und die SEC-Auswertung auf numpy – mit bitgleichem Ergebnis (Tests vergleichen schnelle und
-ursprüngliche Fassung); ein Screen braucht etwa ein Zehntel der Zeit.
+ursprüngliche Fassung); ein Screen braucht etwa ein Zehntel der Zeit. SEC-Daten sind im Backtest **eingefroren**:
+gespeicherte Dateien in `data/edgar/` gelten unabhängig vom Alter (point-in-time filtert ohnehin nach Einreichungstag),
+nur fehlende Firmen werden geladen; Firmen ohne SEC-Daten werden vermerkt (`facts_<cik>.none`). Der Live-Screen lädt
+weiter frisch (24 h).
 Bekannte Verzerrung: Alpaca liefert nur heute aktive Aktien (Survivorship Bias).
 
 **Varianten vergleichen:** `--set pfad=wert` ändert Parameter nur für einen Lauf (params.yaml bleibt), z. B.

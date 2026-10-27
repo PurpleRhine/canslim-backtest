@@ -70,6 +70,7 @@ class EdgarClient:
     user_agent: str
     cache_dir: Path | None = None
     min_interval_s: float = 0.12  # ~8 Anfragen/s
+    frozen: bool = False          # Backtest: gespeicherte Dateien gelten unabhängig vom Alter, nur Fehlendes laden
 
     def __post_init__(self) -> None:
         if not self.user_agent or "@" not in self.user_agent:
@@ -81,7 +82,7 @@ class EdgarClient:
     def _get_json(self, url: str, cache_name: str, max_age_h: float = 24.0) -> dict:
         f = self.cache_dir / cache_name
         packed = cache_name.endswith(".gz")          # companyfacts: gzip spart ~90 % Platz (Tausende Dateien)
-        if f.exists() and (time.time() - f.stat().st_mtime) < max_age_h * 3600:
+        if f.exists() and (self.frozen or (time.time() - f.stat().st_mtime) < max_age_h * 3600):
             return json.loads(gzip.decompress(f.read_bytes()) if packed else f.read_text())
         r = self.fetch(url)
         if packed:
@@ -104,7 +105,17 @@ class EdgarClient:
         return {v["ticker"].upper(): int(v["cik_str"]) for v in raw.values()}
 
     def company_facts(self, cik: int) -> dict:
-        return self._get_json(FACTS_URL.format(cik=cik), f"facts_{cik}.json.gz")
+        """Ohne Daten bei der SEC (404): Vermerk facts_<cik>.none, damit nicht jeder Lauf erneut fragt
+        (eingefroren: dauerhaft; sonst 30 Tage)."""
+        none = self.cache_dir / f"facts_{cik}.none"
+        if none.exists() and (self.frozen or time.time() - none.stat().st_mtime < 30 * 86400):
+            return {"facts": {}}
+        try:
+            return self._get_json(FACTS_URL.format(cik=cik), f"facts_{cik}.json.gz")
+        except requests.HTTPError as e:
+            if e.response is not None and e.response.status_code == 404:
+                none.touch()
+            raise
 
     def submissions(self, cik: int) -> dict:
         return self._get_json(SUBMISSIONS_URL.format(cik=cik), f"sub_{cik}.json", max_age_h=24 * 7)
