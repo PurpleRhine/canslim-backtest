@@ -1,5 +1,7 @@
 # CAN SLIM System
 
+**Fahrplan zur Verbesserung der Strategie:** [`docs/FAHRPLAN.md`](docs/FAHRPLAN.md)
+
 Regelbasiertes Screening- und Trading-System für **US-Aktien** nach William O'Neils *How to Make Money in Stocks* (4. Aufl.).
 Erst rechnet der Code, Claude prüft nur die Endkandidaten. Der Backtest läuft **ohne** Claude.
 
