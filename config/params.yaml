@@ -255,6 +255,9 @@ implementation:
     market_states: [confirmed_uptrend]     # V2: Marktzustände, in denen neu gekauft und nachgekauft wird (Buch BUY-01:
                                            # nur bestätigter Aufwärtstrend); alle drei: [confirmed_uptrend,
                                            # uptrend_under_pressure, correction]
+    index_brake: false                     # V12 Notbremse: keine neuen Käufe/Nachkäufe, solange SPY unter seiner
+    index_brake_sma_days: 200              # 200-Tage-Linie schließt und diese fällt (tiefer als vor 20 Handelstagen);
+    index_brake_slope_days: 20             # bestehende Positionen bleiben. Eigene Annahme, Regelwerk §12.1
   ranking:
     near_pivot_max_pct: 5.0
     building_base_max_below_pivot_pct: 15.0

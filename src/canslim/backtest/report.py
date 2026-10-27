@@ -11,6 +11,7 @@ welche Schwelle zu prüfen ist. Bewusst nur Beschreibung – Parameter ändert e
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from collections import Counter
 
 import numpy as np
@@ -58,6 +59,82 @@ def perf(equity: pd.Series) -> dict:
             "vol_pct": float(vol * 100),
             "sharpe": float(ret.mean() / ret.std() * np.sqrt(252)) if ret.std() > 0 else np.nan,
             "calmar": float(cagr / abs(dd.min())) if dd.min() < 0 else np.nan}
+
+
+SPLIT = pd.Timestamp("2022-01-01")     # Gegenprobe: bis 2021 / ab 2022
+LIGHTS = {"green": "🟢", "yellow": "🟡", "red": "🔴", None: "⚪"}
+
+
+def benchmark(equity: pd.Series, spy: pd.Series) -> dict:
+    """Messlatte aus docs/FAHRPLAN.md: Vorsprung zum SPY p. a., Sharpe, Drawdown-Verhältnis, beide Zeiträume,
+    rollierende 3 Jahre, Information Ratio – je Kennzahl eine Ampel (green/yellow/red) und `passed`."""
+    eq = equity.dropna()
+    spy = spy.dropna().reindex(eq.index).ffill().dropna()
+    eq = eq.reindex(spy.index)
+    ps, pb = perf(eq), perf(spy)
+    if not ps or not pb:
+        return {}
+    out: dict = {"strategy": ps, "spy": pb, "excess_pa": ps["cagr_pct"] - pb["cagr_pct"]}
+    ex = eq.pct_change() - spy.pct_change()
+    out["info_ratio"] = float(ex.mean() / ex.std() * np.sqrt(252)) if ex.std() > 0 else np.nan
+    out["dd_ratio"] = ps["max_dd_pct"] / pb["max_dd_pct"] if pb["max_dd_pct"] < 0 else np.nan
+    periods = {}
+    for label, m in (("bis 2021", eq.index < SPLIT), ("ab 2022", eq.index >= SPLIT)):
+        if m.sum() >= 60:
+            pe, pbh = perf(eq[m]), perf(spy[m])
+            periods[label] = {"from": eq.index[m][0].date().isoformat(), "to": eq.index[m][-1].date().isoformat(),
+                              "cagr": pe["cagr_pct"], "spy_cagr": pbh["cagr_pct"],
+                              "max_dd": pe["max_dd_pct"], "spy_max_dd": pbh["max_dd_pct"]}
+    out["periods"] = periods
+    # rollierende 3 Jahre, monatlich versetzt: Anteil der Fenster, in denen die Strategie den SPY schlägt
+    me, mb = eq.resample("ME").last(), spy.resample("ME").last()
+    if len(me) > 36:
+        r = (me / me.shift(36)) - (mb / mb.shift(36))
+        out["rolling3y_beat_pct"] = float((r.dropna() > 0).mean() * 100)
+        out["rolling3y_n"] = int(r.notna().sum())
+    else:
+        out["rolling3y_beat_pct"], out["rolling3y_n"] = np.nan, 0
+
+    def light(v, green, yellow):
+        return None if v is None or not np.isfinite(v) else "green" if v >= green else "yellow" if v >= yellow else "red"
+
+    sharpe_diff = ps["sharpe"] - pb["sharpe"]       # Differenz statt Verhältnis: SPY-Sharpe kann ≤ 0 sein
+    beats = [p["cagr"] > p["spy_cagr"] for p in periods.values()]
+    out["lights"] = {
+        "excess": light(out["excess_pa"], 2, 0),
+        "sharpe": light(sharpe_diff, 0, -0.15),
+        "drawdown": light(-out["dd_ratio"], -1.0, -1.2) if np.isfinite(out["dd_ratio"]) else None,
+        "periods": (None if len(beats) < 2 else "green" if all(beats) else "yellow" if any(beats) else "red"),
+        "rolling3y": light(out["rolling3y_beat_pct"], 60, 40),
+    }
+    out["passed"] = bool(out["excess_pa"] >= 2 and np.isfinite(sharpe_diff) and sharpe_diff >= 0
+                         and np.isfinite(out["dd_ratio"]) and out["dd_ratio"] <= 1.2 and len(beats) == 2 and all(beats))
+    out["suspicious"] = bool(out["excess_pa"] > 12 or (ps.get("sharpe") or 0) > 1.5)
+    return out
+
+
+def benchmark_md(bm: dict) -> str:
+    """Abschnitt „Messlatte“ (Markdown) aus benchmark()."""
+    if not bm:
+        return ""
+    L, ps, pb, pr = bm["lights"], bm["strategy"], bm["spy"], bm["periods"]
+    per = " · ".join(f"{k}: {_pct(v['cagr'])} vs. {_pct(v['spy_cagr'])}" for k, v in pr.items()) or "–"
+    rows = [
+        [LIGHTS[L["excess"]], "Vorsprung zum SPY p. a.", _pct(bm["excess_pa"]), "≥ +2 Punkte (gut: +4 bis +6)"],
+        [LIGHTS[L["sharpe"]], "Sharpe", f"{_num(ps.get('sharpe'), 2)} vs. {_num(pb.get('sharpe'), 2)}", "mindestens wie SPY"],
+        [LIGHTS[L["drawdown"]], "Max. Drawdown", f"{_pct(ps['max_dd_pct'])} = {_num(bm['dd_ratio'], 2)}× SPY",
+         "höchstens 1,2× SPY"],
+        [LIGHTS[L["periods"]], "Beide Zeiträume besser als SPY", per, "bis 2021 **und** ab 2022"],
+        [LIGHTS[L["rolling3y"]], "Rollierende 3 Jahre besser als SPY",
+         f"{_pct(bm['rolling3y_beat_pct'], 0, False)} von {bm['rolling3y_n']} Fenstern", "Mehrheit (≥ 60 %)"],
+        ["", "Information Ratio", _num(bm["info_ratio"], 2), "> 0,3 gut, > 0,5 sehr gut"],
+    ]
+    head = ("**Messlatte erfüllt** ✅" if bm["passed"] else "**Messlatte nicht erfüllt** ❌") + \
+        " (Mindestziel aus `docs/FAHRPLAN.md`: Vorsprung ≥ 2 Punkte, Sharpe ≥ SPY, Drawdown ≤ 1,2× SPY, beide Zeiträume)"
+    if bm["suspicious"]:
+        head += "\n\n⚠️ **Verdächtig gut** (Vorsprung > 12 Punkte oder Sharpe > 1,5): erst Datenfehler, Lookahead und " \
+                "Überanpassung prüfen."
+    return head + "\n\n" + _table(["", "Kennzahl", "Wert", "Ziel"], rows)
 
 
 def _fwd(close: pd.Series | None, d, price: float, k: int) -> float:
@@ -124,6 +201,8 @@ def build_report(res, bars: dict[str, pd.DataFrame], cfg, meta: dict | None = No
     summary: dict = {}
     flags: list[str] = []
     closes = {s: b["close"] for s, b in bars.items()}
+    stop_pct = float(P("implementation", "exit", "stop_loss_pct", default=None)
+                     or P("canslim_params", "exit_loss", "max_loss_pct", default=8))
     eq = res.equity.dropna()
     start, end = eq.index[0], eq.index[-1]
     spy = closes.get("SPY", pd.Series(dtype=float)).loc[start:end]
@@ -146,13 +225,19 @@ def build_report(res, bars: dict[str, pd.DataFrame], cfg, meta: dict | None = No
               f"Industriegruppen: {meta.get('groups', '–')}.\n")
     md.append("**Grenzen dieses Backtests:** (1) *Survivorship Bias* – Alpaca liefert nur heute aktive Aktien; Pleiten "
               "und Übernahmen fehlen, das Ergebnis ist zu optimistisch. (2) SIC-Codes sind der heutige Stand. "
-              "(3) Marktrichtung aus ETF-Volumen (SPY/QQQ/DIA) statt Börsenvolumen. (4) Ohne Claude-Review (N-Faktor, "
+              + ("(3) Börsenvolumen aus der eigenen Kursablage (nur heute gelistete Aktien) statt offizieller "
+                 "NYSE/Nasdaq-Zahlen. " if mk.get("volume_source") == "exchange" else
+                 "(3) Marktrichtung aus ETF-Volumen (SPY/QQQ/DIA) statt Börsenvolumen. ") +
+              "(4) Ohne Claude-Review (N-Faktor, "
               "Einmaleffekte) und ohne I-Faktor (13F). (5) Ausführung zur Eröffnung, keine Teilausführungen.\n")
 
     # ---------------------------------------------------------------- 1. Ergebnis
     ps, pb = perf(eq), perf(spy)
     summary["strategy"], summary["spy"] = ps, pb
     md.append("## 1. Ergebnis\n")
+    bm = benchmark(eq, spy) if len(spy) > 1 else {}
+    summary["benchmark"] = {k: v for k, v in bm.items() if k not in ("strategy", "spy")}
+    md.append(benchmark_md(bm))
     md.append(_table(["", "Strategie", "S&P 500 (SPY, Buy & Hold)"], [
         ["Endkapital", _num(eq.iloc[-1]) + " $", _num(cfg.initial_equity * spy.iloc[-1] / spy.iloc[0]) + " $" if len(spy) else "–"],
         ["Gesamtrendite", _pct(ps.get("total_pct")), _pct(pb.get("total_pct"))],
@@ -174,16 +259,8 @@ def build_report(res, bars: dict[str, pd.DataFrame], cfg, meta: dict | None = No
         rows.append([y, _pct(s_ret), _pct(b_ret), _pct(s_ret - b_ret) if np.isfinite(b_ret) else "–"])
     md.append("\n**Jahre** (erstes Jahr ab Start)\n\n" + _table(["Jahr", "Strategie", "SPY", "Differenz"], rows))
     # Zwei Hälften: Regeln, die nur in einer Hälfte funktionieren, sind wahrscheinlich überangepasst
-    split = pd.Timestamp("2022-01-01")
-    halves = [("bis 2021", eq.index < split), ("ab 2022", eq.index >= split)]
-    hrows = []
-    for label, m in halves:
-        e, b = eq[m], spy.reindex(eq.index)[m].dropna() if len(spy) else pd.Series(dtype=float)
-        if len(e) < 60:
-            continue
-        pe, pbh = perf(e), perf(b) if len(b) > 1 else {}
-        hrows.append([f"{label} ({e.index[0].date()} – {e.index[-1].date()})", _pct(pe.get("cagr_pct")),
-                      _pct(pbh.get("cagr_pct")), _pct(pe.get("max_dd_pct")), _pct(pbh.get("max_dd_pct"))])
+    hrows = [[f"{k} ({v['from']} – {v['to']})", _pct(v["cagr"]), _pct(v["spy_cagr"]), _pct(v["max_dd"]),
+              _pct(v["spy_max_dd"])] for k, v in bm.get("periods", {}).items()]
     if len(hrows) == 2:
         md.append("\n**Zwei Zeiträume** (Gegenprobe: eine gute Regel hilft in beiden)\n\n" + _table(
             ["Zeitraum", "Strategie p. a.", "SPY p. a.", "Max. DD Strategie", "Max. DD SPY"], hrows))
@@ -225,8 +302,8 @@ def build_report(res, bars: dict[str, pd.DataFrame], cfg, meta: dict | None = No
         labels = ["< −10", "−10…−8", "−8…−5", "−5…0", "0…10", "10…20", "20…50", "50…100", "> 100"]
         dist = pd.cut(closed["return_pct"], bins=bins, labels=labels).value_counts().reindex(labels)
         md.append("\n**Verteilung der Trade-Renditen (%)**\n\n" + _table(labels, [[int(v) for v in dist.values]]))
-        if summary["trades"]["avg_loss"] < -8.5:
-            flags.append(f"**Ø Verlust {_pct(summary['trades']['avg_loss'])}** liegt unter dem 8-%-Stop: Kurslücken "
+        if summary["trades"]["avg_loss"] < -(stop_pct + 0.5):
+            flags.append(f"**Ø Verlust {_pct(summary['trades']['avg_loss'])}** liegt unter dem {stop_pct:g}-%-Stop: Kurslücken "
                          "über Nacht oder Slippage – Stop-Ausführung bzw. Kauf vor Quartalszahlen (E3) prüfen.")
         if np.isfinite(wl) and wl < 2:
             flags.append(f"**Gewinn/Verlust-Verhältnis {_num(wl, 2)}** liegt deutlich unter dem Buchziel 3:1 – "
@@ -266,8 +343,8 @@ def build_report(res, bars: dict[str, pd.DataFrame], cfg, meta: dict | None = No
             if stops["after60"].mean() > 5 or up > 55:
                 flags.append(f"**Stops (LOSS-01/03):** {len(stops)} Stop-Verkäufe; {_pct(up, 0, False)} lagen 20 Tage "
                              f"später höher, Ø {_pct(stops['after60'].mean())} nach 60 Tagen; bei {_pct(rec, 0, False)} hätte "
-                             "das Halten den Verlust mehr als ausgeglichen. Kandidaten: Stop 8 % → 10 %, enger Stop "
-                             "in der Korrektur (3 %), oder Kauf erst bei stärkerem Breakout-Volumen.")
+                             f"das Halten den Verlust mehr als ausgeglichen. Kandidaten: Stop {stop_pct:g} % weiter "
+                             "fassen, Stop erst auf Schlusskurs-Basis, oder Kauf erst bei stärkerem Breakout-Volumen.")
         prof = t[t["reason_out"].str.startswith("PROFIT-01")]
         if len(prof) >= MIN_N and prof["after60"].mean() > 8:
             flags.append(f"**Gewinnziel PROFIT-01 (+20–25 %):** nach {len(prof)} Verkäufen stiegen die Aktien in 60 Tagen "
@@ -408,8 +485,12 @@ def build_report(res, bars: dict[str, pd.DataFrame], cfg, meta: dict | None = No
         flags.append("**Viele Breakouts ohne Platz/Cash** – das Konto war meist voll. Rangfolge (A4) und Tausch (E1) "
                      "entscheiden über die Qualität; Abschnitt 4 zeigt, ob die gekauften die besseren waren.")
     if c.get("kill_switch", 0):
-        flags.append("**Kill-Switch (C3) hat ausgelöst** – danach wurde bis zum Ende nichts mehr gekauft. Im Backtest gibt "
-                     "es kein `resume`; das Ergebnis danach ist nur noch das Auslaufen der Positionen.")
+        if P("implementation", "portfolio", "kill_switch_auto_resume", default=False):
+            flags.append(f"**Kill-Switch (C3) hat {c.get('kill_switch', 0)}× ausgelöst** – Käufe ruhten jeweils bis zum "
+                         "nächsten bestätigten Aufwärtstrend (V6).")
+        else:
+            flags.append("**Kill-Switch (C3) hat ausgelöst** – danach wurde bis zum Ende nichts mehr gekauft. Im Backtest "
+                         "gibt es kein `resume`; das Ergebnis danach ist nur noch das Auslaufen der Positionen.")
 
     # ---------------------------------------------------------------- 8. Größte Gewinner/Verlierer
     md.append("## 8. Größte Gewinner und Verlierer\n")
@@ -693,3 +774,48 @@ def _json_default(x):
     if isinstance(x, np.bool_):
         return bool(x)
     return str(x)
+
+
+def compare_runs(names: list[str], runs: Path | None = None, spy: pd.Series | None = None) -> str:
+    """Kurzvergleich gespeicherter Backtests (data/runs/<name>.equity.parquet) gegen die Messlatte – eine Zeile
+    je Lauf statt kompletter Berichte. names dürfen Muster enthalten (v6_*). spy: SPY-Schlusskurse (Standard: Ablage)."""
+    from fnmatch import fnmatch
+
+    from canslim.data import store
+
+    runs = runs or store.runs_dir()
+    have = sorted(f.name[: -len(".equity.parquet")] for f in runs.glob("*.equity.parquet"))
+    chosen = [n for pat in names for n in have if fnmatch(n, pat)]
+    chosen = list(dict.fromkeys(chosen))
+    if not chosen:
+        return f"Keine Läufe gefunden für {', '.join(names)} in {runs}"
+    if spy is None:
+        b = store.load_bars("SPY")
+        spy = b["close"] if b is not None else pd.Series(dtype=float)
+    rows, spy_row = [], None
+    for n in chosen:
+        eq = pd.read_parquet(runs / f"{n}.equity.parquet").iloc[:, 0]
+        bm = benchmark(eq, spy.astype("float64"))
+        if not bm:
+            rows.append([n] + ["–"] * 9)
+            continue
+        tr = {}
+        sj = runs / f"{n}.summary.json"
+        if sj.exists():
+            tr = json.loads(sj.read_text(encoding="utf-8")).get("trades", {}) or {}
+        L, pr = bm["lights"], bm["periods"]
+        lights = "".join(LIGHTS[L[k]] for k in ("excess", "sharpe", "drawdown", "periods", "rolling3y"))
+        rows.append([f"**{n}**", _pct(bm["strategy"]["cagr_pct"]), _pct(bm["excess_pa"]),
+                     _pct(bm["strategy"]["max_dd_pct"], 0), _num(bm["strategy"]["sharpe"], 2),
+                     _pct(pr.get("bis 2021", {}).get("cagr")), _pct(pr.get("ab 2022", {}).get("cagr")),
+                     _pct(bm["rolling3y_beat_pct"], 0, False),
+                     f"{_num(tr.get('n'))} / {_pct(tr.get('hit_pct'), 0, False)}" if tr else "–",
+                     lights + (" ✅" if bm["passed"] else "") + (" ⚠️" if bm["suspicious"] else "")])
+        spy_row = spy_row or ["SPY", _pct(bm["spy"]["cagr_pct"]), "", _pct(bm["spy"]["max_dd_pct"], 0),
+                              _num(bm["spy"]["sharpe"], 2), _pct(pr.get("bis 2021", {}).get("spy_cagr")),
+                              _pct(pr.get("ab 2022", {}).get("spy_cagr")), "", "", ""]
+    head = ["Lauf", "p. a.", "vs. SPY", "Max. DD", "Sharpe", "bis 2021", "ab 2022", "3-J-Fenster besser",
+            "Trades / Treffer", "Ampel"]
+    note = ("\nAmpel in der Reihenfolge Vorsprung · Sharpe · Drawdown · beide Zeiträume · 3-Jahres-Fenster; "
+            "✅ = Messlatte erfüllt (docs/FAHRPLAN.md). SPY-Zeile für den Zeitraum des ersten Laufs.\n")
+    return _table(head, rows + ([spy_row] if spy_row else [])) + note

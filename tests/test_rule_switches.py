@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 
 from canslim.config import P
-from canslim.trading.manager import Portfolio, manage_day
+from canslim.trading.manager import Portfolio, index_brake_on, manage_day
 from canslim.trading.risk import Position, evaluate_exit
 from test_fund_rules import DAYS, Broker, _breakout, _buys, _flat, _pos, _watch
 
@@ -112,6 +112,7 @@ def test_new_switches_default_to_the_book():
     x = P("implementation", "exit")
     assert x["stop_loss_pct"] is None and x["max_hold_weeks"] is None
     assert x["long_trail_after_gain_pct"] is None and x["exit_mode"] == "rules"
+    assert P("implementation", "entry")["index_brake"] is False
 
 
 def test_own_stop_distance(exit_):
@@ -241,3 +242,27 @@ def test_stop_follows_the_average_price_after_an_add(exit_):
     b = Broker(equity=100_000.0, cash=50_000.0, held={"AAA": (150, 110.0)})   # Nachkauf: Ø 110
     manage_day(pf, b, "confirmed_uptrend", {"AAA": _flat(112.0)}, None, DAYS[259])
     assert pf.positions["AAA"].stop == pytest.approx(88.0)                 # −20 % vom neuen Durchschnitt
+
+
+def test_index_brake_only_below_a_falling_200_day_line():
+    up = pd.Series(range(100, 400), dtype=float, index=pd.bdate_range("2020-01-01", periods=300))
+    assert not index_brake_on(up).any()                               # Aufwärtstrend: nie
+    down = pd.Series(range(400, 100, -1), dtype=float, index=up.index)
+    b = index_brake_on(down)
+    assert not b.iloc[:219].any() and b.iloc[-1]                      # erst mit 200 + 20 Tagen Historie
+    dip = up.copy()
+    dip.iloc[-1] = 200.0                                              # unter der Linie, aber Linie steigt
+    assert not index_brake_on(dip).iloc[-1]
+
+
+def test_index_brake_blocks_buys_only_when_switched_on(entry):
+    ind, w = {"AAA": _breakout()}, _watch([{"symbol": "AAA", "tier": "A"}])
+    b = Broker()
+    manage_day(Portfolio(), b, "confirmed_uptrend", ind, w, DAYS[259], index_brake=True)
+    assert _buys(b)                                                   # Schalter aus: Buch
+    entry("index_brake", True)
+    b = Broker()
+    ev = manage_day(Portfolio(), b, "confirmed_uptrend", ind, w, DAYS[259], index_brake=True)
+    assert not _buys(b) and any(e.get("rule") == "V12" for e in ev)
+    manage_day(Portfolio(), b, "confirmed_uptrend", ind, w, DAYS[259], index_brake=False)
+    assert _buys(b)

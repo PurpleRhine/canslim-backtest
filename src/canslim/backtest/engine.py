@@ -35,7 +35,7 @@ from canslim.market.direction import compute_market_timeline, direction_indexes
 from canslim.screen.groups import group_table
 from canslim.screen.screener import FundamentalsFn, Prepared, screen_universe
 from canslim.screen.technicals import add_indicators, rs_line, rs_ratings
-from canslim.trading.manager import Portfolio, manage_day
+from canslim.trading.manager import Portfolio, index_brake_on, manage_day
 
 log = logging.getLogger(__name__)
 
@@ -221,6 +221,7 @@ def run_backtest(bars: dict[str, pd.DataFrame], cfg: BacktestConfig,
     log.info("Indikatoren fertig nach %.0f s · RAM %.1f GB", time.time() - t0, rss_gb() or 0)
 
     dates = bars[idx_syms[0]].loc[cfg.start : cfg.end].index
+    brake = index_brake_on(ref_close.astype("float64"))      # V12: nur wirksam, wenn der Schalter an ist
     n_screens = sum(d.weekday() in cfg.screen_weekdays for d in dates)
     sim = SimBroker(cfg.initial_equity, cfg.slippage_bps)
     pf = Portfolio()
@@ -265,7 +266,8 @@ def run_backtest(bars: dict[str, pd.DataFrame], cfg: BacktestConfig,
             syms |= set(watch["symbol"])
         daily = {s: ind[s].loc[:d] for s in syms if s in ind}
         rs_today = rs.loc[d] if d in rs.index else None
-        events = manage_day(pf, sim, state, daily, watch, d, rs_today, group_of, weekly_fn=prep.weekly_upto)
+        events = manage_day(pf, sim, state, daily, watch, d, rs_today, group_of, weekly_fn=prep.weekly_upto,
+                            index_brake=bool(brake.get(d, False)))
         if events:
             journal.append({"date": d, "events": events})
 

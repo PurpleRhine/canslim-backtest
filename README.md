@@ -104,6 +104,23 @@ dem größten Verlust seit Kauf komplett verkauft und der Neue am Folgetag gekau
 systemd-run --unit canslim-v5 -p OOMPolicy=continue --uid=canslim --working-directory=/opt/canslim-system sh deploy/backtest_v5.sh
 ```
 
+### Backtests v6: Robustheit der Basis (Fahrplan Schritt 2)
+
+Basis = v4L_lang **ohne** Tausch (v5: Tausch schadet in beiden Zeiträumen), mit Stop 20 % unter dem
+Durchschnittspreis auch nach Nachkäufen. Jede Variante ändert genau eine Sache: Stop 15/25 %, 30-Wochen-Linie ab
++30/+100 %, Notbremse V12 (SPY unter fallender 200-Tage-Linie), keine Nachkäufe. Am Ende steht der Vergleich in
+`data/runs/v6_vergleich.md`.
+
+```bash
+systemd-run --unit canslim-v6 -p OOMPolicy=continue --uid=canslim --working-directory=/opt/canslim-system sh deploy/backtest_v6.sh
+```
+
+### Läufe vergleichen: `canslim compare <muster> …`
+
+Eine Zeile je Lauf gegen die Messlatte aus `docs/FAHRPLAN.md` (p. a., Vorsprung zum SPY, Max. DD, Sharpe, beide
+Zeiträume, rollierende 3 Jahre, Ampel), z. B. `canslim compare 'v6_*' v4L_lang`. Jeder neue Bericht beginnt außerdem
+mit dem Abschnitt „Messlatte“; im Terminal F6 stehen Vorsprung, Zeiträume und Ampel im Backtest-Vergleich.
+
 ### Diagnose ohne neuen Lauf: `canslim report <name>`
 
 Rechnet aus einem gespeicherten Backtest (`data/runs/<name>.*` plus `data/bars`) nach, wo Rendite liegen bleibt –

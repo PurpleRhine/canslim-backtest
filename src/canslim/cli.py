@@ -8,6 +8,7 @@
     canslim resume                                           (Kill-Switch C3 aufheben, Höchststand neu ab heute)
     canslim history --start 2016-01-01                       (Kurshistorie für den Backtest laden)
     canslim report v2c_alles                                 (Diagnose eines gespeicherten Backtests)
+    canslim compare 'v6_*' v4L_lang                          (Läufe gegen die Messlatte, eine Zeile je Lauf)
 """
 
 from __future__ import annotations
@@ -37,6 +38,8 @@ def main(argv: list[str] | None = None) -> None:
     hi.add_argument("--start", default="2016-01-01")
     rp = sub.add_parser("report", help="Diagnose eines gespeicherten Backtests (data/runs/<name>.*), ohne neuen Lauf")
     rp.add_argument("name")
+    cp = sub.add_parser("compare", help="Gespeicherte Backtests gegen die Messlatte vergleichen, z. B. compare 'v6_*' v4L_lang")
+    cp.add_argument("names", nargs="+")
     for name in ("screen", "daily", "market", "backtest"):
         p = sub.add_parser(name)
         p.add_argument("--demo", action="store_true", help="synthetische Daten, keine Keys nötig")
@@ -94,6 +97,11 @@ def main(argv: list[str] | None = None) -> None:
         from canslim.backtest.diagnose import save_diagnosis
 
         print(f"Diagnose: {save_diagnosis(args.name)}")
+
+    elif args.cmd == "compare":
+        from canslim.backtest.report import compare_runs
+
+        print(compare_runs(args.names))
 
     elif args.cmd == "resume":
         from canslim.data import store
