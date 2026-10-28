@@ -244,6 +244,18 @@ implementation:
     min_members: 3                         # kleinere SIC-Gruppen werden auf 3 bzw. 2 Stellen zusammengefasst (G-11)
     perf_days: 126                         # 6 Monate in Handelstagen (G-02)
     confirm_min_rs: 80                     # G-05: "wichtige" Aktie = anderes Gruppenmitglied mit RS >= 80 (L-01)
+  strategy: canslim                        # canslim = Fondsregeln (manager.manage_day, Buch + V1–V12);
+                                           # etf = Mini-ETF aus den obersten Watchlist-Aktien (trading/etf.py, §12.2)
+  etf:                                     # nur bei strategy: etf – eigene Annahmen, Regelwerk §12.2
+    positions: 15                          # feste Plätze, beim Kauf gleich gewichtet (Konto / Plätze)
+    max_new_per_week: 3                    # höchstens so viele Käufe je Wochen-Termin (Aufbau über einige Wochen)
+    top_n: 10                              # nur aus den obersten n der Watchlist-Rangfolge (Tier, RS, Gruppenrang)
+    rebalance_weekday: 0                   # Wochen-Termin: Montag (Backtest: erster Screen-Tag ab Montag)
+    trailing_stop_pct: 30                  # ETF-01: Schluss > 30 % unter dem höchsten Schluss seit Kauf -> raus
+    probation_weeks: 13                    # ETF-02 erst nach 13 Wochen prüfen (frühe Rücksetzer sind normal)
+    laggard_vs_spy_pct: 15                 # ETF-02: seit Kauf > 15 Punkte hinter dem SPY -> raus; null = aus
+    max_per_group: 3                       # je Industriegruppe höchstens 3 Plätze
+    reentry_cooldown_weeks: 4              # nach einem Verkauf erst nach 4 Wochen wieder kaufbar
   entry:
     buy_zone_days: 5                       # E1: kaufen, solange der Breakout höchstens 5 Handelstage her ist und der
                                            # Kurs noch in der Kaufzone (≤ Pivot + 5 %) liegt; 1 = nur am Breakout-Tag

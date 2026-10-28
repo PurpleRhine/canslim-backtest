@@ -343,6 +343,7 @@ EXIT_LABELS = {
     "SELL-01": "größter Tagesanstieg (Climax)", "SELL-02": "höchstes Volumen (Climax)", "SELL-03": "Erschöpfungslücke",
     "SELL-04": "Climax-Lauf", "SELL-05": "Railroad Tracks", "SELL-10": "weit über der 200-Tage-Linie",
     "TIME-01": "Zeit-Ausstieg (V8)", "SWAP-01": "Tausch gegen neue Watchlist-Aktie (V11)", "BRK-30W": "Wochenschluss unter 30-Wochen-Linie (V9)",
+    "ETF-01": "Mini-ETF: 30 % unter dem Hoch seit Kauf", "ETF-02": "Mini-ETF: Nachzügler gegenüber SPY",
     "B2": "Teilverkauf über 60 % Gewicht", "C3": "Notbremse (−25 % vom Hoch)", "D2": "Cash-Quote in der Korrektur",
 }
 
