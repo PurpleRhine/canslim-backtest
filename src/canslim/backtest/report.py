@@ -65,6 +65,16 @@ SPLIT = pd.Timestamp("2022-01-01")     # Gegenprobe: bis 2021 / ab 2022
 LIGHTS = {"green": "🟢", "yellow": "🟡", "red": "🔴", None: "⚪"}
 
 
+def _beta_alpha(eq: pd.Series, spy: pd.Series) -> tuple[float, float]:
+    """Beta zum SPY (Tagesrenditen) und Alpha p. a. in Prozent: der Teil der Rendite, der nicht aus dem
+    Marktrisiko kommt (Jensen, ohne Zins). Beta 1,5 heißt: fällt der SPY 20 %, fällt das Depot im Schnitt 30 %."""
+    r = pd.concat([eq.pct_change(), spy.pct_change()], axis=1).dropna()
+    if len(r) < 20 or r.iloc[:, 1].var() == 0:
+        return np.nan, np.nan
+    beta = float(r.iloc[:, 0].cov(r.iloc[:, 1]) / r.iloc[:, 1].var())
+    return beta, float((r.iloc[:, 0].mean() - beta * r.iloc[:, 1].mean()) * 252 * 100)
+
+
 def benchmark(equity: pd.Series, spy: pd.Series) -> dict:
     """Messlatte aus docs/FAHRPLAN.md: Vorsprung zum SPY p. a., Sharpe, Drawdown-Verhältnis, beide Zeiträume,
     rollierende 3 Jahre, Information Ratio – je Kennzahl eine Ampel (green/yellow/red) und `passed`."""
@@ -77,14 +87,17 @@ def benchmark(equity: pd.Series, spy: pd.Series) -> dict:
     out: dict = {"strategy": ps, "spy": pb, "excess_pa": ps["cagr_pct"] - pb["cagr_pct"]}
     ex = eq.pct_change() - spy.pct_change()
     out["info_ratio"] = float(ex.mean() / ex.std() * np.sqrt(252)) if ex.std() > 0 else np.nan
+    out["beta"], out["alpha_pa"] = _beta_alpha(eq, spy)
     out["dd_ratio"] = ps["max_dd_pct"] / pb["max_dd_pct"] if pb["max_dd_pct"] < 0 else np.nan
     periods = {}
     for label, m in (("bis 2021", eq.index < SPLIT), ("ab 2022", eq.index >= SPLIT)):
         if m.sum() >= 60:
             pe, pbh = perf(eq[m]), perf(spy[m])
+            beta, alpha = _beta_alpha(eq[m], spy[m])
             periods[label] = {"from": eq.index[m][0].date().isoformat(), "to": eq.index[m][-1].date().isoformat(),
                               "cagr": pe["cagr_pct"], "spy_cagr": pbh["cagr_pct"],
-                              "max_dd": pe["max_dd_pct"], "spy_max_dd": pbh["max_dd_pct"]}
+                              "max_dd": pe["max_dd_pct"], "spy_max_dd": pbh["max_dd_pct"],
+                              "beta": beta, "alpha_pa": alpha}
     out["periods"] = periods
     # rollierende 3 Jahre, monatlich versetzt: Anteil der Fenster, in denen die Strategie den SPY schlägt
     me, mb = eq.resample("ME").last(), spy.resample("ME").last()
@@ -128,7 +141,9 @@ def benchmark_md(bm: dict) -> str:
         [LIGHTS[L["rolling3y"]], "Rollierende 3 Jahre besser als SPY",
          f"{_pct(bm['rolling3y_beat_pct'], 0, False)} von {bm['rolling3y_n']} Fenstern", "Mehrheit (≥ 60 %)"],
         ["", "Information Ratio", _num(bm["info_ratio"], 2), "> 0,3 gut, > 0,5 sehr gut"],
-    ]
+        ["", "Beta zum SPY · Alpha p. a.", f"{_num(bm['beta'], 2)} · {_pct(bm['alpha_pa'])}",
+         "Alpha > 0: Rendite über das Marktrisiko hinaus"],
+    ] + [["", f"… {k}", f"Beta {_num(v.get('beta'), 2)} · Alpha {_pct(v.get('alpha_pa'))}", ""] for k, v in pr.items()]
     head = ("**Messlatte erfüllt** ✅" if bm["passed"] else "**Messlatte nicht erfüllt** ❌") + \
         " (Mindestziel aus `docs/FAHRPLAN.md`: Vorsprung ≥ 2 Punkte, Sharpe ≥ SPY, Drawdown ≤ 1,2× SPY, beide Zeiträume)"
     if bm["suspicious"]:
@@ -797,7 +812,7 @@ def compare_runs(names: list[str], runs: Path | None = None, spy: pd.Series | No
         eq = pd.read_parquet(runs / f"{n}.equity.parquet").iloc[:, 0]
         bm = benchmark(eq, spy.astype("float64"))
         if not bm:
-            rows.append([n] + ["–"] * 9)
+            rows.append([n] + ["–"] * 13)
             continue
         tr = {}
         sj = runs / f"{n}.summary.json"
@@ -808,14 +823,16 @@ def compare_runs(names: list[str], runs: Path | None = None, spy: pd.Series | No
         rows.append([f"**{n}**", _pct(bm["strategy"]["cagr_pct"]), _pct(bm["excess_pa"]),
                      _pct(bm["strategy"]["max_dd_pct"], 0), _num(bm["strategy"]["sharpe"], 2),
                      _pct(pr.get("bis 2021", {}).get("cagr")), _pct(pr.get("ab 2022", {}).get("cagr")),
-                     _pct(bm["rolling3y_beat_pct"], 0, False),
+                     _pct(bm["rolling3y_beat_pct"], 0, False), _num(bm["beta"], 2), _pct(bm["alpha_pa"]),
+                     _pct(pr.get("bis 2021", {}).get("alpha_pa")), _pct(pr.get("ab 2022", {}).get("alpha_pa")),
                      f"{_num(tr.get('n'))} / {_pct(tr.get('hit_pct'), 0, False)}" if tr else "–",
                      lights + (" ✅" if bm["passed"] else "") + (" ⚠️" if bm["suspicious"] else "")])
         spy_row = spy_row or ["SPY", _pct(bm["spy"]["cagr_pct"]), "", _pct(bm["spy"]["max_dd_pct"], 0),
                               _num(bm["spy"]["sharpe"], 2), _pct(pr.get("bis 2021", {}).get("spy_cagr")),
-                              _pct(pr.get("ab 2022", {}).get("spy_cagr")), "", "", ""]
-    head = ["Lauf", "p. a.", "vs. SPY", "Max. DD", "Sharpe", "bis 2021", "ab 2022", "3-J-Fenster besser",
-            "Trades / Treffer", "Ampel"]
+                              _pct(pr.get("ab 2022", {}).get("spy_cagr")), "", "1,00", "", "", "", "", ""]
+    head = ["Lauf", "p. a.", "vs. SPY", "Max. DD", "Sharpe", "bis 2021", "ab 2022", "3-J-Fenster besser", "Beta",
+            "Alpha p. a.", "Alpha bis 2021", "Alpha ab 2022", "Trades / Treffer", "Ampel"]
     note = ("\nAmpel in der Reihenfolge Vorsprung · Sharpe · Drawdown · beide Zeiträume · 3-Jahres-Fenster; "
-            "✅ = Messlatte erfüllt (docs/FAHRPLAN.md). SPY-Zeile für den Zeitraum des ersten Laufs.\n")
+            "✅ = Messlatte erfüllt (docs/FAHRPLAN.md). Alpha = Rendite über das Marktrisiko (Beta) hinaus. "
+            "SPY-Zeile für den Zeitraum des ersten Laufs.\n")
     return _table(head, rows + ([spy_row] if spy_row else [])) + note
