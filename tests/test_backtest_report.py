@@ -3,6 +3,7 @@
 import json
 
 import numpy as np
+import pytest
 import pandas as pd
 
 from canslim.backtest.engine import BacktestConfig, eligible_symbols, run_backtest
@@ -133,6 +134,17 @@ def test_benchmark_lights_follow_the_roadmap_yardstick():
     assert bad["lights"]["excess"] == "red" and bad["lights"]["drawdown"] == "red" and not bad["passed"]
     assert 0 <= bad["rolling3y_beat_pct"] <= 100 and bad["rolling3y_n"] > 0
     assert benchmark(_curve(0.40), spy)["suspicious"]
+
+
+def test_beta_and_alpha_against_spy():
+    spy = _curve(0.10)
+    r = spy.pct_change().fillna(0)
+    lev = 100 * (1 + 1.5 * r).cumprod()                             # 1,5-fach gehebelter SPY: Beta 1,5, kein Alpha
+    bm = benchmark(lev, spy)
+    assert bm["beta"] == pytest.approx(1.5, abs=0.01) and abs(bm["alpha_pa"]) < 0.5
+    assert all(abs(p["beta"] - 1.5) < 0.01 for p in bm["periods"].values())
+    plus = 100 * (1 + 1.5 * r + 0.10 / 252).cumprod()               # dazu 10 % p. a. unabhängig vom Markt
+    assert benchmark(plus, spy)["alpha_pa"] == pytest.approx(10, abs=0.5)
 
 
 def test_compare_finds_runs_by_pattern(tmp_path):
