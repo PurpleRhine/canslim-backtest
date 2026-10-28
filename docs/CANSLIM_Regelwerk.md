@@ -746,6 +746,22 @@ canslim_params:
 
 ---
 
+### 12.2 Strategie „Mini-ETF“ (Schalter `implementation.strategy: etf`, Stand 10/2026)
+
+Eigene Strategie, **nicht aus dem Buch**: Die CAN-SLIM-Auswahl (Screen, Watchlist, Rangfolge) bleibt, die
+Fondsregeln aus §12.1 (5 × 20 %, Pivot-Kauf, Verkaufsregeln §7) werden ersetzt. Anlass: Fahrplan v2–v6 – die
+Auswahl ist besser als die übrigen RS-≥-80-Aktien, die Kauf-/Verkaufsregeln mit 5 Positionen verlieren den Vorsprung
+(Information Ratio 0,02, ab 2022 weit hinter dem SPY). Code: `src/canslim/trading/etf.py`.
+
+| ID | Regel | Parameter (`implementation.etf`) | Begründung |
+|---|---|---|---|
+| ETF-K | Wöchentlich (Montag) freie Plätze mit den obersten Watchlist-Aktien füllen: Tier A vor B, dann RS, dann Gruppenrang; höchstens 3 Käufe je Woche, nur aus den Top 10; Größe = Konto / Plätze; Limit Schluss + 3 % | `positions` 15, `max_new_per_week` 3, `top_n` 10, `rebalance_weekday` 0 | breiter als 5 Positionen: weniger Zufall durch einzelne Aktien; Kauf direkt (Diagnose Teil C: sofort kaufen am besten) |
+| ETF-01 | Täglich: Schluss > 30 % unter dem höchsten Schluss seit Kauf → Verkauf zur nächsten Eröffnung (gilt ab Kauf, also auch als Verlustgrenze) | `trailing_stop_pct` 30 | Vorgabe Nutzer; weit genug, dass große Gewinner laufen (Buch §7.6 Big-Leader-Schutz), und Schlusskurs statt intraday (v6: Stops wurden in Schwankungen ausgelöst, danach +14 % in 60 T) |
+| ETF-02 | Wöchentlich: nach 13 Wochen mehr als 15 Punkte hinter dem SPY seit Kauf → Verkauf | `probation_weeks` 13, `laggard_vs_spy_pct` 15 (`null` = aus) | schwache Positionen ersetzen, aber nicht in den ersten Wochen (v5: frühe Verlierer zu tauschen kostete in beiden Zeiträumen) |
+| ETF-G | Je Industriegruppe höchstens 3 Plätze | `max_per_group` 3 | Klumpenrisiko (wie A6) |
+| ETF-S | Nach einem Verkauf 4 Wochen Sperre für dieselbe Aktie | `reentry_cooldown_weeks` 4 | kein sofortiges Zurückkaufen nach ETF-01/02 |
+| – | Keine Nachkäufe, kein Trimmen von Gewinnern, kein Kill-Switch, Marktzustand egal; Notbremse V12 optional | `implementation.entry.index_brake` | Gewinner laufen lassen; v6: ohne Nachkäufe besser |
+
 ## 13. Quellenzuordnung Fotos → Kapitel
 
 | Fotos | Inhalt |

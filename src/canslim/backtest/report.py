@@ -216,6 +216,8 @@ def build_report(res, bars: dict[str, pd.DataFrame], cfg, meta: dict | None = No
     summary: dict = {}
     flags: list[str] = []
     closes = {s: b["close"] for s, b in bars.items()}
+    slots = int((P("implementation", "etf", "positions", default=15) if P("implementation", "strategy", default="canslim")
+                 == "etf" else P("implementation", "portfolio", "max_positions", default=5)) or 5)
     stop_pct = float(P("implementation", "exit", "stop_loss_pct", default=None)
                      or P("canslim_params", "exit_loss", "max_loss_pct", default=8))
     eq = res.equity.dropna()
@@ -286,7 +288,8 @@ def build_report(res, bars: dict[str, pd.DataFrame], cfg, meta: dict | None = No
         invested = (1 - cash.reindex(eq.index) / eq) * 100
         summary["invested_avg_pct"] = float(invested.mean())
         md.append(f"\n**Investitionsquote:** Ø {_pct(invested.mean(), 0, False)} · Tage mit 0 Positionen: "
-                  f"{_pct((npos == 0).mean() * 100, 0, False)} · mit 5 Positionen: {_pct((npos >= 5).mean() * 100, 0, False)} · "
+                  f"{_pct((npos == 0).mean() * 100, 0, False)} · mit {slots} Positionen (voll): "
+                  f"{_pct((npos >= slots).mean() * 100, 0, False)} · "
                   f"Ø Positionen {_num(npos.mean(), 1)}\n")
 
     # ---------------------------------------------------------------- 2. Trades
@@ -718,7 +721,7 @@ def _missed(res, closes: dict[str, pd.Series], rt: pd.DataFrame, bars: dict[str,
             bo_conf = [x for x in bo if states is not None and len(states.loc[:x])
                        and states.loc[:x].iloc[-1] == "confirmed_uptrend"]
             if "skipped_no_slot" in ev:
-                reason = "kein Platz (5 Positionen)"
+                reason = "kein Platz (Portfolio voll)"
             elif "skipped_no_cash" in ev:
                 reason = "kein Cash"
             elif "skipped_group_limit" in ev:

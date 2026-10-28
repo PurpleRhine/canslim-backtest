@@ -115,6 +115,18 @@ Durchschnittspreis auch nach Nachkäufen. Jede Variante ändert genau eine Sache
 systemd-run --unit canslim-v6 -p OOMPolicy=continue --uid=canslim --working-directory=/opt/canslim-system sh deploy/backtest_v6.sh
 ```
 
+### Backtests v7: Strategie „Mini-ETF“ (Regelwerk §12.2)
+
+Statt 5 großer Positionen mit den Buch-Verkaufsregeln: wöchentlich (Montag) die obersten Watchlist-Aktien in ein
+Depot mit 15 gleich großen Plätzen kaufen (höchstens 3 je Woche, je Gruppe höchstens 3). Raus nur bei −30 % vom
+höchsten Schluss seit Kauf (ETF-01) oder wenn eine Aktie nach 13 Wochen mehr als 15 Punkte hinter dem SPY liegt
+(ETF-02). Keine Nachkäufe, kein Trimmen – Gewinner laufen. Schalter: `implementation.strategy: etf`, Parameter unter
+`implementation.etf`. Varianten: 10/15/20 Plätze, Trailing 25/30/35 %, ohne Nachzügler-Regel, mit Notbremse V12.
+
+```bash
+systemd-run --unit canslim-v7 -p OOMPolicy=continue --uid=canslim --working-directory=/opt/canslim-system sh deploy/backtest_v7.sh
+```
+
 ### Läufe vergleichen: `canslim compare <muster> …`
 
 Eine Zeile je Lauf gegen die Messlatte aus `docs/FAHRPLAN.md` (p. a., Vorsprung zum SPY, Max. DD, Sharpe, beide
