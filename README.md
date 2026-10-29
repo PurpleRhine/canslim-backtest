@@ -127,6 +127,16 @@ höchsten Schluss seit Kauf (ETF-01) oder wenn eine Aktie nach 13 Wochen mehr al
 systemd-run --unit canslim-v7 -p OOMPolicy=continue --uid=canslim --working-directory=/opt/canslim-system sh deploy/backtest_v7.sh
 ```
 
+### Backtests v8: Mini-ETF ohne verpasste Ausbrecher
+
+Aktien, die die Kaufzone überspringen (> 5 % über dem Pivot), bleiben auf der Liste und sind kaufbar
+(`implementation.etf.include_extended`), gekauft wird mit Market-Order statt Limit (`limit_above_close_pct: null`).
+Drei Läufe trennen die beiden Effekte; Basis im Skript (`BASE`) nach v7 auf die beste Variante stellen.
+
+```bash
+systemd-run --unit canslim-v8 -p OOMPolicy=continue --uid=canslim --working-directory=/opt/canslim-system sh deploy/backtest_v8.sh
+```
+
 ### Läufe vergleichen: `canslim compare <muster> …`
 
 Eine Zeile je Lauf gegen die Messlatte aus `docs/FAHRPLAN.md` (p. a., Vorsprung zum SPY, Max. DD, Sharpe, beide

@@ -11,7 +11,8 @@ festen Plätzen, gleich gewichtet beim Kauf. Es wird laufend erneuert, lässt gr
                         -> raus. Vorher nicht: frühe Rücksetzer sind normal (v5: Tausch nach Verlust schadet).
                  Kauf: freie Plätze mit den obersten Watchlist-Aktien füllen (Rangfolge wie A4: Tier A vor B, dann
                        RS, dann Gruppenrang), höchstens n je Woche, je Gruppe höchstens m, nach einem Verkauf erst
-                       nach einer Sperrfrist wieder. Größe = Konto / Plätze.
+                       nach einer Sperrfrist wieder. Größe = Konto / Plätze. Schalter: auch Aktien über der
+                       Kaufzone (include_extended) und Market- statt Limit-Order (limit_above_close_pct: null).
                  Notbremse (V12, Schalter): keine Käufe, solange SPY unter fallender 200-Tage-Linie.
     nie          Gewinner trimmen oder nachkaufen (große Gewinner laufen lassen; v6: ohne Nachkäufe besser).
 
@@ -39,6 +40,13 @@ def etf_cfg() -> dict:
 
 def is_etf() -> bool:
     return P("implementation", "strategy", default="canslim") == "etf"
+
+
+def watch_timings() -> list[str]:
+    """Timing-Zustände der Watchlist: Buch nahe Pivot / Basis im Aufbau; im Mini-ETF mit include_extended auch
+    Aktien, die die Kaufzone übersprungen haben (> 5 % über dem Pivot) – sie fallen dann nicht heraus."""
+    t = ["near_pivot", "building"]
+    return t + ["extended"] if is_etf() and etf_cfg().get("include_extended", False) else t
 
 
 def manage_day_etf(pf: Portfolio, broker: Broker, daily: dict[str, pd.DataFrame], watchlist: pd.DataFrame | None,
@@ -117,13 +125,14 @@ def manage_day_etf(pf: Portfolio, broker: Broker, daily: dict[str, pd.DataFrame]
     free = slots - len(held)
     if free <= 0:
         return events
-    w = watchlist[watchlist["tier"].isin(["A", "B"]) & watchlist["timing"].isin(["near_pivot", "building"])]
+    w = watchlist[watchlist["tier"].isin(["A", "B"]) & watchlist["timing"].isin(watch_timings())]
     ranked = sorted(w.to_dict("records"), key=lambda r: (r["tier"] != "A", -_num(r.get("rs_rating"), 0),
                                                         _num(r.get("group_rank"), 10_000)))
     top = ranked[: int(cfg.get("top_n", 10))]                     # nur die Kaufempfehlungen ganz oben
     cooldown = pd.Timedelta(weeks=int(cfg.get("reentry_cooldown_weeks", 4)))
     max_group = int(cfg.get("max_per_group", 3))
-    up = 1 + float(P("implementation", "entry", "watchlist_limit_above_close_pct", default=3)) / 100
+    lim_pct = cfg.get("limit_above_close_pct", 3)                 # None: Market-Order, kauft auch nach Kurslücke
+    up = 1 + float(3 if lim_pct is None else lim_pct) / 100        # ohne Limit: Größe mit 3 % Reserve rechnen
     reserved = sum(o["qty"] * o.get("limit", 0) for o in pf.pending_buys.values())
     available = max(0.0, cash + proceeds * 0.98 - reserved)       # 2 % Puffer für Kurslücken zur Eröffnung
     target = equity / slots
@@ -149,7 +158,7 @@ def manage_day_etf(pf: Portfolio, broker: Broker, daily: dict[str, pd.DataFrame]
         if size < target * 0.5 or qty <= 0:
             _event(events, "skipped_no_cash", sym, cash=round(available, 2))
             break
-        if _order(events, sym, broker.buy, sym, qty, "etf", limit_price=limit):
+        if _order(events, sym, broker.buy, sym, qty, "etf", limit_price=None if lim_pct is None else limit):
             pivot = row.get("pivot")
             pf.pending_buys[sym] = {"qty": qty, "pivot": float(pivot) if pd.notna(pivot) else None,
                                     "date": today.date().isoformat(), "reason": "etf", "limit": limit, "group": g}
@@ -157,6 +166,7 @@ def manage_day_etf(pf: Portfolio, broker: Broker, daily: dict[str, pd.DataFrame]
             held.append(sym)
             available -= qty * limit
             new += 1
-            _event(events, "buy_order", sym, qty=qty, limit=round(limit, 2), reason="etf", rule="ETF",
-                   rank=ranked.index(row) + 1, pct_of_equity=round(qty * limit / equity * 100, 1))
+            _event(events, "buy_order", sym, qty=qty, limit=None if lim_pct is None else round(limit, 2),
+                   reason="etf", rule="ETF", rank=ranked.index(row) + 1, timing=row.get("timing"),
+                   pct_from_pivot=row.get("pct_from_pivot"), pct_of_equity=round(qty * limit / equity * 100, 1))
     return events

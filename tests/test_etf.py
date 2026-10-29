@@ -126,3 +126,38 @@ def test_backtest_runs_with_the_etf_strategy(monkeypatch):
     assert len(res.trades) and set(res.trades["reason_in"]) == {"etf"} and res.positions.max() <= 8
     kinds = {e["type"] for day in res.journal for e in day["events"]}
     assert "stop_set" not in kinds and "buy_order" in kinds
+
+
+def test_stocks_above_the_buy_zone_only_with_the_switch(etf, monkeypatch):
+    monkeypatch.setitem(P("implementation"), "strategy", "etf")
+    w = _watch([{"symbol": "JUMP", "tier": "A", "timing": "extended", "pct_from_pivot": 12.0},
+                {"symbol": "NEAR", "tier": "B"}])
+    ind = {"JUMP": _flat(112.0), "NEAR": _flat(100.0)}
+    b = Broker()
+    manage_day_etf(Portfolio(), b, ind, w, TODAY, rebalance=True)
+    assert [o[1] for o in _buys(b)] == ["NEAR"]                   # Standard: über der Kaufzone fällt raus
+    etf("include_extended", True)
+    b = Broker()
+    manage_day_etf(Portfolio(), b, ind, w, TODAY, rebalance=True)
+    assert [o[1] for o in _buys(b)] == ["JUMP", "NEAR"]           # bleibt drin, Rangfolge wie immer (Tier A zuerst)
+
+
+def test_market_order_instead_of_limit(etf):
+    etf("limit_above_close_pct", None)
+    w, ind = _many(6)
+    b, pf = Broker(equity=150_000.0), Portfolio()
+    manage_day_etf(pf, b, ind, w, TODAY, rebalance=True)
+    buys = _buys(b)
+    assert buys and all(o[4] is None for o in buys)               # ohne Limit: verfällt nicht nach Kurslücke
+    assert all(o[2] == int(10_000 // 51.5) for o in buys)         # Größe mit 3 % Reserve
+    assert all(pf.pending_buys[o[1]]["limit"] == pytest.approx(51.5) for o in buys)   # Cash-Reservierung
+
+
+def test_engine_watchlist_keeps_extended_stocks_only_in_etf_mode(monkeypatch):
+    from canslim.trading.etf import watch_timings
+
+    assert watch_timings() == ["near_pivot", "building"]
+    monkeypatch.setitem(P("implementation", "etf"), "include_extended", True)
+    assert watch_timings() == ["near_pivot", "building"]          # Fondsregeln: unverändert
+    monkeypatch.setitem(P("implementation"), "strategy", "etf")
+    assert watch_timings() == ["near_pivot", "building", "extended"]
