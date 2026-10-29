@@ -256,6 +256,10 @@ implementation:
     laggard_vs_spy_pct: 15                 # ETF-02: seit Kauf > 15 Punkte hinter dem SPY -> raus; null = aus
     max_per_group: 3                       # je Industriegruppe höchstens 3 Plätze
     reentry_cooldown_weeks: 4              # nach einem Verkauf erst nach 4 Wochen wieder kaufbar
+    include_extended: false                # true: auch Tier-A/B-Aktien, die die Kaufzone übersprungen haben (> 5 % über
+                                           # dem Pivot, timing extended), bleiben auf der Liste und sind kaufbar
+    limit_above_close_pct: 3               # Kauf-Limit = Schluss + 3 %; null = Market-Order zur Eröffnung (auch nach
+                                           # einer Kurslücke nach oben, die Order verfällt nicht)
   entry:
     buy_zone_days: 5                       # E1: kaufen, solange der Breakout höchstens 5 Handelstage her ist und der
                                            # Kurs noch in der Kaufzone (≤ Pivot + 5 %) liegt; 1 = nur am Breakout-Tag

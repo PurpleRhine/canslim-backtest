@@ -293,7 +293,7 @@ def daily_check(as_of: date | None = None, demo: bool = False) -> dict:
     Nachkäufe) und Breakouts der Watchlist kaufen (trading.manager.manage_day)."""
     from canslim.trading.broker import SignalsOnlyBroker
     from canslim.trading.manager import Portfolio, index_brake_on, manage_day
-    from canslim.trading.etf import etf_cfg, is_etf, manage_day_etf
+    from canslim.trading.etf import etf_cfg, is_etf, manage_day_etf, watch_timings
 
     as_of = as_of or market_today()
     latest = store.latest_run()
@@ -306,7 +306,7 @@ def daily_check(as_of: date | None = None, demo: bool = False) -> dict:
     # auch ausgestiegene Aktien (Rückkauf E2) und vorgemerkte Tausch-Käufe (E1) brauchen Kurse
     syms = set(pf.positions) | set(held) | set(pf.pending_buys) | set(pf.exits) | set(pf.swap_buys)
     if watch is not None and not watch.empty:
-        syms |= set(watch.query("tier in ['A','B'] and timing in ['near_pivot','building']")["symbol"])
+        syms |= set(watch[watch["tier"].isin(["A", "B"]) & watch["timing"].isin(watch_timings())]["symbol"])
     bars = _load_prices(provider, as_of, sorted(syms) or ["SPY"])
     idx_syms = [s for s in P("implementation", "market", "index_symbols", default=["SPY"]) if s in bars]
     last_day = bars[idx_syms[0]].index[-1]

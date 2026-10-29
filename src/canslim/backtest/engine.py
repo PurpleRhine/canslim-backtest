@@ -36,7 +36,7 @@ from canslim.screen.groups import group_table
 from canslim.screen.screener import FundamentalsFn, Prepared, screen_universe
 from canslim.screen.technicals import add_indicators, rs_line, rs_ratings
 from canslim.trading.manager import Portfolio, index_brake_on, manage_day
-from canslim.trading.etf import etf_cfg, is_etf, manage_day_etf
+from canslim.trading.etf import etf_cfg, is_etf, manage_day_etf, watch_timings
 
 log = logging.getLogger(__name__)
 
@@ -255,7 +255,7 @@ def run_backtest(bars: dict[str, pd.DataFrame], cfg: BacktestConfig,
             if groups is not None:
                 group_of = dict(groups.members)
             watch = res if res.empty else res[res["tier"].isin(cfg.min_tier) & res["timing"].isin(
-                ["near_pivot", "building"]) & res["pivot"].notna()]
+                watch_timings()) & res["pivot"].notna()]
             done += 1
             if done % 25 == 0 or done == n_screens:
                 el = time.time() - t_loop
