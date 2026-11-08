@@ -318,6 +318,8 @@ implementation:
                                            # oder > 30 Tage nicht darauf) -> Position mit dem größten Verlust seit Kauf
                                            # komplett verkaufen, der Neue wird am nächsten Tag gekauft; 1 Tausch je Tag
     swap_loser_below_pct: 0                # V11: nur Positionen, deren Ergebnis seit Kauf unter diesem Wert liegt
+    slippage_bps: 10                       # Backtest: Slippage je Ausführung im SimBroker in Basispunkten (10 = 0,1 %);
+                                           # eigene Annahme, Regelwerk §12 (Vorbereitung Fahrplan 15b)
   llm:
     enabled: false                         # erst einschalten, wenn API-Key gesetzt
     cheap_model: "claude-haiku-5-5"
