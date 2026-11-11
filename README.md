@@ -153,6 +153,12 @@ Ergebnis: `data/runs/<name>.diagnose.html` (Grafiken mit Erklärungen, ohne Inte
 druckbar) sowie `.md/.json`; im Terminal F6 unter „Diagnose anzeigen“ mit Download-Knopf. Achtung Survivorship Bias:
 „einfach halten“ wirkt zu gut, weil Pleiten in den Kursdaten fehlen.
 
+Zusätzlich für eigene Auswertungen (Gewinner-Analyse, Bärenmarkt-Phasen): `data/runs/<name>.forward.analysis.parquet`
+– jede Zeile der Backtest-Screens mit allen Merkmalen und der Rendite 21/63/126 Handelstage ab dem Schluss am
+Screen-Tag (`ret_21/63/126`, SPY im selben Fenster `spy_ret_*`, NaN ohne Kurs) – und
+`data/runs/<name>.market.analysis.parquet` – je Handelstag SPY-Schluss, 200-Tage-Linie, deren Steigung über 20 Tage,
+Abstand zum 52-Wochen-Hoch und Marktzustand (M). Ohne `.screens.parquet` entfallen beide Dateien.
+
 ```bash
 sudo -u canslim /opt/canslim-system/.venv/bin/canslim report v2c_alles
 ```
