@@ -358,7 +358,10 @@ def save_diagnosis(name: str) -> Path:
 
     from canslim.backtest.engine import yield_to_live_jobs
 
+    from canslim.backtest.forward import save_analysis
+
     yield_to_live_jobs()                       # nicht gleichzeitig mit dem Live-Screen (RAM)
+    save_analysis(name)                        # .forward/.market.analysis.parquet (C4); ohne Screens übersprungen
     d = compute_diagnosis(name)
     runs = data_dir() / "runs"
     (runs / f"{name}.diagnose.md").write_text(render_md(d), encoding="utf-8")
