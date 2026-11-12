@@ -27,6 +27,7 @@ import logging
 import math
 from dataclasses import dataclass, field
 
+import numpy as np
 import pandas as pd
 
 from canslim.config import P
@@ -114,6 +115,38 @@ def reconcile(pf: Portfolio, held: dict[str, dict], today: pd.Timestamp, events:
     window = pd.Timedelta(weeks=int(P("implementation", "portfolio", "reentry_weeks", default=4)) + 1)
     for sym in [s for s, e in pf.exits.items() if today - pd.Timestamp(e["date"]) > window]:
         pf.exits.pop(sym)
+
+
+CUP_TYPES = ("cup_no_handle", "cup_with_handle")
+
+
+def _pct_rank(x: pd.Series, higher_better: bool = True) -> pd.Series:
+    """Perzentil-Rang 0–1 ((Rang-1)/(n-1), Gleichstand = mittlerer Rang); fehlender Wert oder n<2 -> 0,5."""
+    x = pd.to_numeric(x, errors="coerce").astype("float64")
+    x = x if higher_better else -x
+    n = int(x.notna().sum())
+    if n < 2:
+        return pd.Series(0.5, index=x.index)
+    return ((x.rank(method="average") - 1) / (n - 1)).fillna(0.5)
+
+
+def winner_score(df: pd.DataFrame) -> pd.Series:
+    """C5 / Fahrplan 5 (winner_v1): Mittel der Perzentil-Ränge aus 5 Merkmalen, gleich gewichtet (Regelwerk §12.1):
+    RS-Rating hoch, Base-Tiefe hoch, Abstand zum Pivot niedrig, Cup (mit/ohne Henkel) = 1 vor Flat Base und
+    anderen = 0, Timing building = 1 vor near_pivot = 0. Fehlende Werte -> 0,5 für das Merkmal."""
+    if df.empty:
+        return pd.Series(dtype="float64", index=df.index)
+    col = lambda c: df[c] if c in df else pd.Series(np.nan, index=df.index)   # noqa: E731
+    base = col("base_type").map(lambda t: np.nan if t is None or (isinstance(t, float) and math.isnan(t))
+                                else float(t in CUP_TYPES))
+    timing = col("timing").map({"building": 1.0, "near_pivot": 0.0})
+    parts = [_pct_rank(col("rs_rating")), _pct_rank(col("base_depth_pct")),
+             _pct_rank(col("pct_from_pivot"), higher_better=False), _pct_rank(base), _pct_rank(timing)]
+    return sum(parts) / len(parts)
+
+
+def _rank_order() -> str:
+    return P("implementation", "ranking", default={}).get("order", "default") or "default"
 
 
 def _num(x, default: float) -> float:
@@ -322,10 +355,12 @@ def manage_day(pf: Portfolio, broker: Broker, market_state: str, daily: dict[str
                           "limit": close * (1 + float(cfg.get("reentry_limit_above_close_pct", 3)) / 100)})
     breakouts = []
     watch_mode = entry_cfg.get("mode", "breakout") == "watchlist"
+    winner = _rank_order() == "winner_v1"          # C5: Punktwert vor dem bisherigen Schlüssel (Tie-Break)
     if watch_mode and watchlist is not None and not watchlist.empty:            # V1: Watchlist direkt kaufen
         w = watchlist[watchlist["tier"].isin(["A", "B"]) & watchlist["timing"].isin(["near_pivot", "building"])]
         up = 1 + float(entry_cfg.get("watchlist_limit_above_close_pct", 3)) / 100
-        for row in w.to_dict("records"):
+        score = winner_score(w).to_numpy() if winner else None  # C5: je Tag, kaufbare Zeilen
+        for i, row in enumerate(w.to_dict("records")):
             sym, close = row["symbol"], close_of(row["symbol"])
             if close is None or sym in pf.exits:
                 continue      # nach einem Ausstieg erst wieder nach der Sperrfrist (reentry_weeks) oder über E2
@@ -333,11 +368,12 @@ def manage_day(pf: Portfolio, broker: Broker, market_state: str, daily: dict[str
             breakouts.append({"symbol": sym, "pivot": float(pivot) if pd.notna(pivot) else None,
                               "limit": close * up, "reason": "watchlist", "tier": row["tier"], "rule": "V1",
                               "new": sym in new_on_list,
-                              "key": (row["tier"] != "A", -_num(row.get("rs_rating"), 0),
-                                      _num(row.get("group_rank"), 10_000))})
+                              "key": (-score[i] if winner else 0, row["tier"] != "A",
+                                      -_num(row.get("rs_rating"), 0), _num(row.get("group_rank"), 10_000))})
     elif watchlist is not None and not watchlist.empty:
         w = watchlist[watchlist["tier"].isin(["A", "B"]) & watchlist["timing"].isin(["near_pivot", "building"])]
-        for row in w.to_dict("records"):
+        score = winner_score(w).to_numpy() if winner else None
+        for i, row in enumerate(w.to_dict("records")):
             sym, pivot = row["symbol"], row.get("pivot")
             ind = daily.get(sym)
             if close_of(sym) is None or not pd.notna(pivot) or sym in pf.exits:
@@ -348,8 +384,9 @@ def manage_day(pf: Portfolio, broker: Broker, market_state: str, daily: dict[str
             vol = ind["vol_pct_vs_avg"].iloc[-1]
             breakouts.append({"symbol": sym, "pivot": float(pivot), "limit": float(pivot) * (1 + chase),
                               "reason": "breakout", "tier": row["tier"], "rule": "A1", "days_since_breakout": ago,
-                              "key": (row["tier"] != "A", -_num(row.get("rs_rating"), 0),
-                                      _num(row.get("group_rank"), 10_000), -_num(vol, 0))})
+                              "key": (-score[i] if winner else 0, row["tier"] != "A",
+                                      -_num(row.get("rs_rating"), 0), _num(row.get("group_rank"), 10_000),
+                                      -_num(vol, 0))})
     cands += sorted(breakouts, key=lambda c: c["key"])
 
     max_group = int(cfg.get("max_per_group", 2))
