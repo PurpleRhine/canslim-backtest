@@ -69,7 +69,10 @@ class BacktestConfig:
     end: pd.Timestamp
     initial_equity: float = 100_000.0
     screen_weekdays: tuple[int, ...] = (0, 3)    # Mo, Do
-    slippage_bps: float = 10.0
+    # Slippage je Ausführung in Basispunkten aus implementation.portfolio.slippage_bps (Regelwerk §12);
+    # beim Anlegen gelesen, damit `--set implementation.portfolio.slippage_bps=…` wirkt
+    slippage_bps: float = field(default_factory=lambda: float(
+        P("implementation", "portfolio", "slippage_bps", default=10.0)))
     index_symbols: tuple[str, ...] = ("SPY", "QQQ", "DIA")
     min_tier: tuple[str, ...] = ("A", "B")
     allow_missing_must: bool = False             # True nur für Demo-Läufe ohne Fundamentaldaten

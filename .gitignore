@@ -11,3 +11,6 @@ data/*
 !data/.gitkeep
 .DS_Store
 .streamlit/secrets.toml
+
+# Worktrees der Subagents (Arbeits-Loop)
+.claude/worktrees/
