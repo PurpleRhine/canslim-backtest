@@ -278,6 +278,8 @@ implementation:
     near_pivot_max_pct: 5.0
     building_base_max_below_pivot_pct: 15.0
     allow_missing_must: false              # false: fehlt ein MUST-Wert (z. B. C/A ohne EDGAR), max. Tier C
+    order: "default"                       # C5 Reihenfolge der Käufe: default = Tier, RS, Gruppenrang (bisher);
+                                           # winner_v1 = Punktwert aus 5 Merkmalen zuerst (eigene Annahme, Regelwerk §12)
   exit:
     tight_stop_pct_under_pressure: 4       # LOSS-03 (3–4 %): Stop-Abstand bei uptrend_under_pressure
     tight_stop_pct_correction: 3           # LOSS-03 / M-41: Stop-Abstand bei correction
