@@ -299,6 +299,11 @@ implementation:
     long_trail_weeks: 30                   #     (BRK-05/06) erst ein Wochenschluss unter der 30-Wochen-Linie
     exit_mode: rules                       # V10: rules = alle Verkaufsregeln; time_only = nur Stop und Zeit-Ausstieg
                                            #      (Vergleich "Watchlist kaufen und N Wochen halten")
+    bear_stop_pct: null                    # C6 Bärenmarkt-Stop: an Tagen mit Bärenmarkt-Signal Stop jeder gehaltenen
+                                           # Position auf max(Stop, Schluss × (1 − x %)) anheben, nie senken; Ausstieg
+                                           # LOSS-BEAR_stop. null = aus (bisher). Eigene Annahme, Regelwerk §12.1
+    bear_signal_sma_days: 200              # C6 Signal: SPY schließt unter seiner n-Tage-Linie und diese liegt tiefer
+    bear_signal_slope_days: 20             # als vor slope_days Handelstagen (wie V12). Eigene Annahme, Regelwerk §12.1
   portfolio:                               # Fondsregeln (Regelwerk §12.1 „Portfolio“); Prozent = Anteil am Gesamtkapital (Equity)
     first_buy_pct: 20                      # A1: Erstkauf 20 % beim Breakout
     min_buy_pct: 7                         # A1: weniger freies Geld als 7 % -> kein Kauf (keine Mini-Positionen)

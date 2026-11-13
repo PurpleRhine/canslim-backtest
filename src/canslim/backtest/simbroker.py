@@ -4,6 +4,7 @@
     * Limit-Kauf (DAY): Eröffnung <= Limit -> zur Eröffnung (+ Slippage, höchstens Limit); sonst Tief <= Limit
       -> zum Limit; sonst verfällt die Order am Abend.
     * Stop (GTC): Tief <= Stop -> zu min(Eröffnung, Stop) minus Slippage (Gap unter den Stop = schlechterer Kurs).
+      Grund LOSS-BEAR_stop, wenn der Stop vom Bärenmarkt-Stop stammt (label_stop, C6).
     * Verkaufsorders und Stop zusammen nie mehr Stücke als die Position (wie Alpaca: Stücke werden reserviert).
     * Kein Kredit: ein Kauf wird auf das vorhandene Cash gekürzt.
 So läuft im Backtest exakt dieselbe Positionsverwaltung (trading.manager.manage_day) wie live.
@@ -56,6 +57,11 @@ class SimBroker:
         self.stops[symbol] = {"qty": min(int(qty), int(free)), "price": float(stop_price)}
         return "sim"
 
+    def label_stop(self, symbol, reason):
+        """Grund für den Ausstieg über den aktuellen Stop (C6 Bärenmarkt-Stop); gilt bis zum nächsten set_stop."""
+        if symbol in self.stops:
+            self.stops[symbol]["reason"] = reason
+
     def cancel_orders(self, symbol):
         self.sells.pop(symbol, None)
         self.stops.pop(symbol, None)
@@ -94,7 +100,7 @@ class SimBroker:
             if b is None or sym not in self.held or float(b["low"]) > st["price"]:
                 continue
             avg = self.held[sym]["avg_entry_price"]
-            reason = "LOSS-10_breakeven_stop" if st["price"] >= avg else "LOSS-01_stop_intraday"
+            reason = st.get("reason") or ("LOSS-10_breakeven_stop" if st["price"] >= avg else "LOSS-01_stop_intraday")
             px = min(float(b["open"]), st["price"]) * (1 - self.slip)
             self._fill_sell(sym, d, min(st["qty"], self.held[sym]["qty"]), px, reason)
             if sym not in self.held:

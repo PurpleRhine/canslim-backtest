@@ -46,6 +46,15 @@ class Position:
     notes: list[str] = field(default_factory=list)
     stop_sent: float | None = None  # Stop-Kurs, der zuletzt als Order an den Broker ging
     entry_reason: str = "breakout"  # breakout | swap | reentry | adopted
+    bear_stop: float | None = None  # C6: zuletzt vom Bärenmarkt-Stop gesetzter Kurs (None = nie angehoben)
+
+
+BEAR_STOP_REASON = "LOSS-BEAR_stop"
+
+
+def bear_stop_active(pos: Position) -> bool:
+    """C6: Der aktive Stop stammt vom Bärenmarkt-Stop (keine andere Regel hat ihn seither höher gesetzt)."""
+    return pos.bear_stop is not None and pos.stop is not None and pos.stop <= pos.bear_stop
 
 
 def initial_stop(entry_price: float, bear: bool = False) -> float:
@@ -141,10 +150,11 @@ def ma200_turns_down(daily: pd.DataFrame) -> bool:
 
 def evaluate_exit(pos: Position, daily: pd.DataFrame, weekly: pd.DataFrame | None = None,
                   market_state: str = "confirmed_uptrend",
-                  rs_rating: float | None = None) -> tuple[str | None, list[str]]:
+                  rs_rating: float | None = None, bear_signal: bool = False) -> tuple[str | None, list[str]]:
     """daily: Indikator-DataFrame der Aktie bis einschließlich heute.
     market_state: Marktzustand nach Schluss von heute (für LOSS-03).
     rs_rating: aktuelles RS Rating (WEAK-06); None -> nicht geprüft.
+    bear_signal: Bärenmarkt-Signal heute (manager.bear_signal_on, C6); wirkt nur mit exit.bear_stop_pct.
     Rückgabe: (exit_grund | None, warnungen). Ausführung erfolgt am nächsten Handelstag."""
     ex = P("canslim_params", "exit_profit", default={})
     xs = P("canslim_params", "exit_signals", default={})
@@ -174,7 +184,14 @@ def evaluate_exit(pos: Position, daily: pd.DataFrame, weekly: pd.DataFrame | Non
         pos.stop = initial_stop(pos.entry_price, tighten and market_state == "correction")
     # Erst gegen den Stop prüfen, der HEUTE aktiv war; danach ggf. für morgen anheben.
     if low <= pos.stop:
+        if bear_stop_active(pos):
+            return BEAR_STOP_REASON, warnings
         return ("LOSS-01_stop" if pos.stop < pos.entry_price else "LOSS-10_breakeven"), warnings
+    bear_pct = ix.get("bear_stop_pct")                                       # C6 (gilt ab morgen, nie senken)
+    if bear_pct and bear_signal:
+        level = round(close * (1 - float(bear_pct) / 100), 4)
+        if level > pos.stop:
+            pos.stop = pos.bear_stop = level
     max_weeks = ix.get("max_hold_weeks")                                     # V8: Zeit-Ausstieg
     if max_weeks and weeks_held >= max_weeks:
         return "TIME-01_max_hold", warnings

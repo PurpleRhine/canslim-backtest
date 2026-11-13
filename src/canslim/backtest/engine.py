@@ -35,7 +35,7 @@ from canslim.market.direction import compute_market_timeline, direction_indexes
 from canslim.screen.groups import group_table
 from canslim.screen.screener import FundamentalsFn, Prepared, screen_universe
 from canslim.screen.technicals import add_indicators, rs_line, rs_ratings
-from canslim.trading.manager import Portfolio, index_brake_on, manage_day
+from canslim.trading.manager import Portfolio, bear_signal_on, index_brake_on, manage_day
 from canslim.trading.etf import etf_cfg, is_etf, manage_day_etf, watch_timings
 
 log = logging.getLogger(__name__)
@@ -226,6 +226,7 @@ def run_backtest(bars: dict[str, pd.DataFrame], cfg: BacktestConfig,
 
     dates = bars[idx_syms[0]].loc[cfg.start : cfg.end].index
     brake = index_brake_on(ref_close.astype("float64"))      # V12: nur wirksam, wenn der Schalter an ist
+    bear = bear_signal_on(ref_close.astype("float64"))       # C6: nur wirksam mit exit.bear_stop_pct
     etf, last_rebalance = is_etf(), None
     n_screens = sum(d.weekday() in cfg.screen_weekdays for d in dates)
     sim = SimBroker(cfg.initial_equity, cfg.slippage_bps)
@@ -281,7 +282,7 @@ def run_backtest(bars: dict[str, pd.DataFrame], cfg: BacktestConfig,
                                     index_brake=bool(brake.get(d, False)))
         else:
             events = manage_day(pf, sim, state, daily, watch, d, rs_today, group_of, weekly_fn=prep.weekly_upto,
-                                index_brake=bool(brake.get(d, False)))
+                                index_brake=bool(brake.get(d, False)), bear_signal=bool(bear.get(d, False)))
         if events:
             journal.append({"date": d, "events": events})
 
