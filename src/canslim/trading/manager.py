@@ -34,7 +34,8 @@ from canslim.config import P
 from canslim.screen.bases import buy_zone_signal
 from canslim.screen.technicals import weekly
 from canslim.trading.broker import Broker
-from canslim.trading.risk import Position, buy_pct, evaluate_exit, initial_stop, max_positions, pyramid_signal
+from canslim.trading.risk import (BEAR_STOP_REASON, Position, bear_stop_active, buy_pct, evaluate_exit, initial_stop,
+                                  max_positions, pyramid_signal)
 
 log = logging.getLogger(__name__)
 STOP_EXITS = ("LOSS", "stop")   # Ausstiege, nach denen ein Rückkauf (E2) erlaubt ist
@@ -103,7 +104,9 @@ def reconcile(pf: Portfolio, held: dict[str, dict], today: pd.Timestamp, events:
     for sym in [s for s in pf.positions if s not in held]:
         pos = pf.positions.pop(sym)
         reason = pf.pending_sells.get(sym, "stop_at_broker")   # ohne eigene Verkaufsorder: Stop beim Broker
-        if reason == "stop_at_broker" and pos.stop is not None and pos.stop >= pos.entry_price:
+        if reason == "stop_at_broker" and bear_stop_active(pos):
+            reason = BEAR_STOP_REASON                  # C6
+        elif reason == "stop_at_broker" and pos.stop is not None and pos.stop >= pos.entry_price:
             reason = "LOSS-10_breakeven_stop"
         pf.exits[sym] = {"date": today.date().isoformat(), "reason": reason}
         _event(events, "position_closed", sym, entry=pos.entry_price, since=pos.entry_date.date().isoformat(),
@@ -174,24 +177,47 @@ def _reentry_signal(ind: pd.DataFrame, min_vol_pct: float) -> bool:
     return bool(t["close"] > t["sma50"] and y["close"] <= y["sma50"] and pd.notna(vol) and vol > min_vol_pct)
 
 
+def below_falling_sma(close: pd.Series, n: int, k: int) -> pd.Series:
+    """Je Tag: Schluss unter der n-Tage-Linie und diese tiefer als vor k Handelstagen (nur Kurse bis zum Tag)."""
+    sma = close.rolling(n).mean()
+    return (close < sma) & (sma < sma.shift(k))
+
+
 def index_brake_on(close: pd.Series) -> pd.Series:
     """V12 Notbremse je Tag: Schluss unter der n-Tage-Linie und diese tiefer als vor slope_days Handelstagen."""
     cfg = P("implementation", "entry", default={})
-    n, k = int(cfg.get("index_brake_sma_days", 200)), int(cfg.get("index_brake_slope_days", 20))
-    sma = close.rolling(n).mean()
-    return (close < sma) & (sma < sma.shift(k))
+    return below_falling_sma(close, int(cfg.get("index_brake_sma_days", 200)),
+                             int(cfg.get("index_brake_slope_days", 20)))
+
+
+def bear_signal_on(close: pd.Series) -> pd.Series:
+    """C6 Bärenmarkt-Signal je Tag (für den Bärenmarkt-Stop), gleiche Logik wie V12 mit eigenen Schaltern."""
+    cfg = P("implementation", "exit", default={})
+    return below_falling_sma(close, int(cfg.get("bear_signal_sma_days", 200)),
+                             int(cfg.get("bear_signal_slope_days", 20)))
+
+
+def _set_stop(events: list[dict], broker: Broker, pos: Position, qty, **kw) -> bool:
+    """Stop-Order an den Broker; ein Bärenmarkt-Stop (C6) wird beim simulierten Broker mit eigenem Grund markiert."""
+    ok = _order(events, pos.symbol, broker.set_stop, pos.symbol, qty, pos.stop, **kw)
+    label = getattr(broker, "label_stop", None)     # nur SimBroker; Alpaca-Schnittstelle bleibt unverändert
+    if ok and label is not None and bear_stop_active(pos):
+        label(pos.symbol, BEAR_STOP_REASON)
+    return ok
 
 
 def manage_day(pf: Portfolio, broker: Broker, market_state: str, daily: dict[str, pd.DataFrame],
                watchlist: pd.DataFrame | None, today: pd.Timestamp,
                rs_ratings: dict[str, float] | None = None,
-               groups: dict[str, str] | None = None, weekly_fn=None, index_brake: bool = False) -> list[dict]:
+               groups: dict[str, str] | None = None, weekly_fn=None, index_brake: bool = False,
+               bear_signal: bool = False) -> list[dict]:
     """daily: Indikator-DataFrames (technicals.add_indicators) bis einschließlich heute.
     watchlist: letzter Screen (Spalten symbol, tier, timing, pivot; optional rs_rating, group, group_rank).
     rs_ratings: RS Rating je Symbol aus dem letzten Screen (WEAK-06); None -> nicht geprüft.
     groups: Symbol -> Industriegruppe (A6); None -> keine Gruppengrenze prüfbar.
     weekly_fn(symbol, daily) -> Wochenbalken bis heute; None -> technicals.weekly (Backtest: vorberechnet, schneller).
-    index_brake: Notbremse heute aktiv (index_brake_on, V12) -> keine Käufe."""
+    index_brake: Notbremse heute aktiv (index_brake_on, V12) -> keine Käufe.
+    bear_signal: Bärenmarkt-Signal heute (bear_signal_on, C6) -> Stops anheben, falls exit.bear_stop_pct gesetzt."""
     cfg = P("implementation", "portfolio", default={})
     rs_ratings = {} if rs_ratings is None else rs_ratings      # dict oder pandas Series (Backtest)
     groups = dict(groups or {})
@@ -237,7 +263,7 @@ def manage_day(pf: Portfolio, broker: Broker, market_state: str, daily: dict[str
             continue
         wk = weekly_fn(sym, ind) if weekly_fn else weekly(ind[["open", "high", "low", "close", "volume"]])
         reason, warnings = evaluate_exit(pos, ind, wk,
-                                         market_state, rs_ratings.get(sym))
+                                         market_state, rs_ratings.get(sym), bear_signal=bear_signal)
         for w in warnings:
             _event(events, "warning", sym, signal=w)
         if reason:
@@ -257,13 +283,13 @@ def manage_day(pf: Portfolio, broker: Broker, market_state: str, daily: dict[str
                 _event(events, "trim", sym, qty=qty, weight_pct=round(weight, 1),
                        target_pct=cfg.get("trim_to_pct", 50), rule="B2")
                 # Stop für die verbleibenden Stücke neu – ohne die eben eingestellte Verkaufsorder zu stornieren
-                if pos.stop is not None and _order(events, sym, broker.set_stop, sym, keep, pos.stop,
-                                                   cancel_existing=False):
+                if pos.stop is not None and _set_stop(events, broker, pos, keep, cancel_existing=False):
                     pos.stop_sent = pos.stop
                 continue
         if pos.stop is not None and pos.stop != pos.stop_sent:
-            if _order(events, sym, broker.set_stop, sym, pos.shares, pos.stop):
-                _event(events, "stop_set", sym, stop=round(pos.stop, 2), previous=pos.stop_sent)
+            if _set_stop(events, broker, pos, pos.shares):
+                _event(events, "stop_set", sym, stop=round(pos.stop, 2), previous=pos.stop_sent,
+                       **({"rule": "C6"} if bear_stop_active(pos) else {}))
                 pos.stop_sent = pos.stop
 
     # --- 4. Cash-Quote in der Korrektur (D2)
