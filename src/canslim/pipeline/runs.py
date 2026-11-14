@@ -292,7 +292,7 @@ def daily_check(as_of: date | None = None, demo: bool = False) -> dict:
     """Täglich nach Börsenschluss, ohne Claude: Marktzustand, Positionen verwalten (Exits, Stops,
     Nachkäufe) und Breakouts der Watchlist kaufen (trading.manager.manage_day)."""
     from canslim.trading.broker import SignalsOnlyBroker
-    from canslim.trading.manager import Portfolio, index_brake_on, manage_day
+    from canslim.trading.manager import Portfolio, bear_signal_on, index_brake_on, manage_day
     from canslim.trading.etf import etf_cfg, is_etf, manage_day_etf, watch_timings
 
     as_of = as_of or market_today()
@@ -331,13 +331,14 @@ def daily_check(as_of: date | None = None, demo: bool = False) -> dict:
     rs_today = rs_last[1] if rs_last and (as_of - rs_last[0]).days <= 7 else None
     groups = {} if demo else store.load_latest_group_members(as_of)
     brake = bool(index_brake_on(bars[idx_syms[0]]["close"].astype("float64")).iloc[-1])   # V12
+    bear = bool(bear_signal_on(bars[idx_syms[0]]["close"].astype("float64")).iloc[-1])    # C6
     if is_etf():                                  # Strategie Mini-ETF (§12.2): Rebalancing am festen Wochentag
         rebalance = last_day.weekday() == int(etf_cfg().get("rebalance_weekday", 0))
         out["events"] += manage_day_etf(pf, broker, ind, watch, last_day, bars[idx_syms[0]]["close"], groups,
                                         rebalance=rebalance, index_brake=brake)
     else:
         out["events"] += manage_day(pf, broker, summary["state"], ind, watch, last_day, rs_today, groups,
-                                    index_brake=brake)
+                                    index_brake=brake, bear_signal=bear)
     out["positions"] = {s: {"shares": p.shares, "entry": round(p.entry_price, 2), "stop": round(p.stop or 0, 2),
                             "since": p.entry_date.date().isoformat()} for s, p in pf.positions.items()}
     out["pending_buys"] = pf.pending_buys
