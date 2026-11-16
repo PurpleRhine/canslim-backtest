@@ -53,11 +53,14 @@ def perf(equity: pd.Series) -> dict:
     dd = eq / eq.cummax() - 1
     cagr = (eq.iloc[-1] / eq.iloc[0]) ** (1 / years) - 1 if years > 0 else np.nan
     vol = ret.std() * np.sqrt(252)
+    # Sortino (ohne Zins): wie Sharpe, aber nur Schwankung nach unten – Wurzel aus dem Mittel von min(r, 0)² über alle Tage
+    downside = float(np.sqrt((np.minimum(ret, 0) ** 2).mean()))
     # float(): bei float32-Kursen wären es numpy.float32-Werte, die json nur als Text schreibt
     return {"total_pct": float((eq.iloc[-1] / eq.iloc[0] - 1) * 100), "cagr_pct": float(cagr * 100),
             "max_dd_pct": float(dd.min() * 100), "max_dd_date": dd.idxmin().date().isoformat(),
             "vol_pct": float(vol * 100),
             "sharpe": float(ret.mean() / ret.std() * np.sqrt(252)) if ret.std() > 0 else np.nan,
+            "sortino": float(ret.mean() / downside * np.sqrt(252)) if downside > 0 else np.nan,
             "calmar": float(cagr / abs(dd.min())) if dd.min() < 0 else np.nan}
 
 
@@ -76,8 +79,9 @@ def _beta_alpha(eq: pd.Series, spy: pd.Series) -> tuple[float, float]:
 
 
 def benchmark(equity: pd.Series, spy: pd.Series) -> dict:
-    """Messlatte aus docs/FAHRPLAN.md: Vorsprung zum SPY p. a., Sharpe, Drawdown-Verhältnis, beide Zeiträume,
-    rollierende 3 Jahre, Information Ratio – je Kennzahl eine Ampel (green/yellow/red) und `passed`."""
+    """Messlatte aus docs/FAHRPLAN.md: Vorsprung zum SPY p. a., Sharpe oder Sortino, Drawdown-Verhältnis, beide
+    Zeiträume, rollierende 3 Jahre, Information Ratio, Calmar – je Kennzahl eine Ampel (green/yellow/red) und `passed`.
+    Calmar ist nur Information und fließt nicht in `passed` ein."""
     eq = equity.dropna()
     spy = spy.dropna().reindex(eq.index).ffill().dropna()
     eq = eq.reindex(spy.index)
@@ -112,6 +116,8 @@ def benchmark(equity: pd.Series, spy: pd.Series) -> dict:
         return None if v is None or not np.isfinite(v) else "green" if v >= green else "yellow" if v >= yellow else "red"
 
     sharpe_diff = ps["sharpe"] - pb["sharpe"]       # Differenz statt Verhältnis: SPY-Sharpe kann ≤ 0 sein
+    sortino_diff = ps["sortino"] - pb["sortino"]
+    calmar_diff = ps["calmar"] - pb["calmar"]
     beats = [p["cagr"] > p["spy_cagr"] for p in periods.values()]
     out["lights"] = {
         "excess": light(out["excess_pa"], 2, 0),
@@ -119,8 +125,13 @@ def benchmark(equity: pd.Series, spy: pd.Series) -> dict:
         "drawdown": light(-out["dd_ratio"], -1.0, -1.2) if np.isfinite(out["dd_ratio"]) else None,
         "periods": (None if len(beats) < 2 else "green" if all(beats) else "yellow" if any(beats) else "red"),
         "rolling3y": light(out["rolling3y_beat_pct"], 60, 40),
+        "sortino": light(sortino_diff, 0, -0.15),
+        "calmar": light(calmar_diff, 0, -0.1),
     }
-    out["passed"] = bool(out["excess_pa"] >= 2 and np.isfinite(sharpe_diff) and sharpe_diff >= 0
+    # Sharpe ODER Sortino mindestens wie SPY (Nutzer-Entscheidung 16.11.2026): wenige große Gewinner erhöhen die
+    # Schwankung nach oben, die Sharpe bestraft das, die Sortino nicht
+    risk_ok = any(np.isfinite(d) and d >= 0 for d in (sharpe_diff, sortino_diff))
+    out["passed"] = bool(out["excess_pa"] >= 2 and risk_ok
                          and np.isfinite(out["dd_ratio"]) and out["dd_ratio"] <= 1.2 and len(beats) == 2 and all(beats))
     out["suspicious"] = bool(out["excess_pa"] > 12 or (ps.get("sharpe") or 0) > 1.5)
     return out
@@ -134,18 +145,23 @@ def benchmark_md(bm: dict) -> str:
     per = " · ".join(f"{k}: {_pct(v['cagr'])} vs. {_pct(v['spy_cagr'])}" for k, v in pr.items()) or "–"
     rows = [
         [LIGHTS[L["excess"]], "Vorsprung zum SPY p. a.", _pct(bm["excess_pa"]), "≥ +2 Punkte (gut: +4 bis +6)"],
-        [LIGHTS[L["sharpe"]], "Sharpe", f"{_num(ps.get('sharpe'), 2)} vs. {_num(pb.get('sharpe'), 2)}", "mindestens wie SPY"],
+        [LIGHTS[L["sharpe"]], "Sharpe", f"{_num(ps.get('sharpe'), 2)} vs. {_num(pb.get('sharpe'), 2)}",
+         "mindestens wie SPY (oder Sortino)"],
+        [LIGHTS[L["sortino"]], "Sortino", f"{_num(ps.get('sortino'), 2)} vs. {_num(pb.get('sortino'), 2)}",
+         "mindestens wie SPY (oder Sharpe)"],
         [LIGHTS[L["drawdown"]], "Max. Drawdown", f"{_pct(ps['max_dd_pct'])} = {_num(bm['dd_ratio'], 2)}× SPY",
          "höchstens 1,2× SPY"],
         [LIGHTS[L["periods"]], "Beide Zeiträume besser als SPY", per, "bis 2021 **und** ab 2022"],
         [LIGHTS[L["rolling3y"]], "Rollierende 3 Jahre besser als SPY",
          f"{_pct(bm['rolling3y_beat_pct'], 0, False)} von {bm['rolling3y_n']} Fenstern", "Mehrheit (≥ 60 %)"],
+        [LIGHTS[L["calmar"]], "Calmar (CAGR / Max. DD)", f"{_num(ps.get('calmar'), 2)} vs. {_num(pb.get('calmar'), 2)}",
+         "mindestens wie SPY (nur Information)"],
         ["", "Information Ratio", _num(bm["info_ratio"], 2), "> 0,3 gut, > 0,5 sehr gut"],
         ["", "Beta zum SPY · Alpha p. a.", f"{_num(bm['beta'], 2)} · {_pct(bm['alpha_pa'])}",
          "Alpha > 0: Rendite über das Marktrisiko hinaus"],
     ] + [["", f"… {k}", f"Beta {_num(v.get('beta'), 2)} · Alpha {_pct(v.get('alpha_pa'))}", ""] for k, v in pr.items()]
     head = ("**Messlatte erfüllt** ✅" if bm["passed"] else "**Messlatte nicht erfüllt** ❌") + \
-        " (Mindestziel aus `docs/FAHRPLAN.md`: Vorsprung ≥ 2 Punkte, Sharpe ≥ SPY, Drawdown ≤ 1,2× SPY, beide Zeiträume)"
+        " (Mindestziel aus `docs/FAHRPLAN.md`: Vorsprung ≥ 2 Punkte, Sharpe oder Sortino ≥ SPY, Drawdown ≤ 1,2× SPY, beide Zeiträume)"
     if bm["suspicious"]:
         head += "\n\n⚠️ **Verdächtig gut** (Vorsprung > 12 Punkte oder Sharpe > 1,5): erst Datenfehler, Lookahead und " \
                 "Überanpassung prüfen."
@@ -263,6 +279,7 @@ def build_report(res, bars: dict[str, pd.DataFrame], cfg, meta: dict | None = No
          f"{_pct(pb.get('max_dd_pct'))} ({pb.get('max_dd_date', '–')})"],
         ["Volatilität p. a.", _pct(ps.get("vol_pct"), 1, False), _pct(pb.get("vol_pct"), 1, False)],
         ["Sharpe (ohne Zins)", _num(ps.get("sharpe"), 2), _num(pb.get("sharpe"), 2)],
+        ["Sortino (ohne Zins)", _num(ps.get("sortino"), 2), _num(pb.get("sortino"), 2)],
         ["Calmar (CAGR / Max. DD)", _num(ps.get("calmar"), 2), _num(pb.get("calmar"), 2)],
     ]))
     yr_s = eq.groupby(eq.index.year).agg(["first", "last"])
@@ -815,27 +832,32 @@ def compare_runs(names: list[str], runs: Path | None = None, spy: pd.Series | No
         eq = pd.read_parquet(runs / f"{n}.equity.parquet").iloc[:, 0]
         bm = benchmark(eq, spy.astype("float64"))
         if not bm:
-            rows.append([n] + ["–"] * 13)
+            rows.append([n] + ["–"] * 15)
             continue
         tr = {}
         sj = runs / f"{n}.summary.json"
         if sj.exists():
             tr = json.loads(sj.read_text(encoding="utf-8")).get("trades", {}) or {}
         L, pr = bm["lights"], bm["periods"]
-        lights = "".join(LIGHTS[L[k]] for k in ("excess", "sharpe", "drawdown", "periods", "rolling3y"))
+        lights = "".join(LIGHTS[L[k]] for k in ("excess", "sharpe", "drawdown", "periods", "rolling3y", "sortino",
+                                                 "calmar"))
         rows.append([f"**{n}**", _pct(bm["strategy"]["cagr_pct"]), _pct(bm["excess_pa"]),
                      _pct(bm["strategy"]["max_dd_pct"], 0), _num(bm["strategy"]["sharpe"], 2),
                      _pct(pr.get("bis 2021", {}).get("cagr")), _pct(pr.get("ab 2022", {}).get("cagr")),
                      _pct(bm["rolling3y_beat_pct"], 0, False), _num(bm["beta"], 2), _pct(bm["alpha_pa"]),
                      _pct(pr.get("bis 2021", {}).get("alpha_pa")), _pct(pr.get("ab 2022", {}).get("alpha_pa")),
                      f"{_num(tr.get('n'))} / {_pct(tr.get('hit_pct'), 0, False)}" if tr else "–",
-                     lights + (" ✅" if bm["passed"] else "") + (" ⚠️" if bm["suspicious"] else "")])
+                     lights + (" ✅" if bm["passed"] else "") + (" ⚠️" if bm["suspicious"] else ""),
+                     # neue Spalten nur am Ende: andere Skripte lesen die ersten Spalten positionsweise
+                     _num(bm["strategy"]["sortino"], 2), _num(bm["strategy"]["calmar"], 2)])
         spy_row = spy_row or ["SPY", _pct(bm["spy"]["cagr_pct"]), "", _pct(bm["spy"]["max_dd_pct"], 0),
                               _num(bm["spy"]["sharpe"], 2), _pct(pr.get("bis 2021", {}).get("spy_cagr")),
-                              _pct(pr.get("ab 2022", {}).get("spy_cagr")), "", "1,00", "", "", "", "", ""]
+                              _pct(pr.get("ab 2022", {}).get("spy_cagr")), "", "1,00", "", "", "", "", "",
+                              _num(bm["spy"]["sortino"], 2), _num(bm["spy"]["calmar"], 2)]
     head = ["Lauf", "p. a.", "vs. SPY", "Max. DD", "Sharpe", "bis 2021", "ab 2022", "3-J-Fenster besser", "Beta",
-            "Alpha p. a.", "Alpha bis 2021", "Alpha ab 2022", "Trades / Treffer", "Ampel"]
-    note = ("\nAmpel in der Reihenfolge Vorsprung · Sharpe · Drawdown · beide Zeiträume · 3-Jahres-Fenster; "
-            "✅ = Messlatte erfüllt (docs/FAHRPLAN.md). Alpha = Rendite über das Marktrisiko (Beta) hinaus. "
+            "Alpha p. a.", "Alpha bis 2021", "Alpha ab 2022", "Trades / Treffer", "Ampel", "Sortino", "Calmar"]
+    note = ("\nAmpel in der Reihenfolge Vorsprung · Sharpe · Drawdown · beide Zeiträume · 3-Jahres-Fenster · "
+            "Sortino · Calmar; ✅ = Messlatte erfüllt (docs/FAHRPLAN.md; Sharpe oder Sortino reicht, Calmar nur "
+            "Information). Alpha = Rendite über das Marktrisiko (Beta) hinaus. "
             "SPY-Zeile für den Zeitraum des ersten Laufs.\n")
     return _table(head, rows + ([spy_row] if spy_row else [])) + note
