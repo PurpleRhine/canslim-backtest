@@ -196,6 +196,20 @@ steht im Screen (`llm_review`) und im Terminal (F4, Spalte AI in F3); es ändert
 (50 % günstiger, Ergebnis kann einige Zeit dauern – der Screen ist vorher schon gespeichert). Token und Kosten je Lauf
 stehen in `data/llm_usage.jsonl` (Terminal F1/F6). Größenordnung mit Haiku 5.5 und Batch: ~25 Kandidaten × ~16.000 Tokens Input plus Antwort ≈ 2–5 Cent je Lauf.
 
+## Sharadar (optional)
+
+Kurse inkl. delisteter Aktien und point-in-time-Fundamentaldaten aus dem „Sharadar Core US Equities Bundle“
+(Nasdaq Data Link, Personal-Use-Lizenz) – Vorbereitung gegen den Survivorship Bias (Fahrplan Schritt 8).
+**Noch nicht in Backtest oder Screening eingebunden.** Schlüssel als `NASDAQ_DATA_LINK_API_KEY` in `.env`.
+
+```bash
+canslim sharadar sync      # TICKERS, SEP, SF1, ACTIONS als Parquet nach data/sharadar/ (SF3 nur mit --with-sf3)
+canslim sharadar check     # zusammengefasster Bericht nach data/runs/sharadar_check.report.md
+```
+
+Lizenz: Rohdaten bleiben unter `data/sharadar/` auf dem Server – nie ins Repo, nie weitergeben oder veröffentlichen.
+Bericht und Logs enthalten nur Zählungen und Zeiträume, keine Kurse.
+
 ## Fondsregeln (Positionen und Cash)
 
 Rulebook §12.1 „Portfolio“, Werte in `implementation.portfolio` (`config/params.yaml`):
