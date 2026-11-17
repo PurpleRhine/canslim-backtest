@@ -41,8 +41,21 @@ SF3_TABLE = "SF3"                    # Institutionen – sehr groß, nur per Opt
 DATE_COLUMNS = {"date", "datekey", "calendardate", "reportperiod", "lastupdated", "firstadded",
                 "firstpricedate", "lastpricedate", "firstquarter", "lastquarter", "filingdate",
                 "transactiondate", "dateexercisable", "expirationdate"}
-# Spalten, die immer Text bleiben, auch wenn sie wie Zahlen aussehen (Codes)
-TEXT_COLUMNS = {"ticker", "siccode", "cusips", "famacode", "sicindustry", "sicsector"}
+# Feste Typvorgaben statt Raten aus dem ersten Teil: bekannte Zahlspalten je Tabelle; alles Übrige ist Text.
+_PRICE_COLUMNS = {"open", "high", "low", "close", "volume", "closeadj", "closeunadj"}
+NUMERIC_COLUMNS: dict[str, set[str]] = {
+    "SEP": _PRICE_COLUMNS,
+    "SFP": _PRICE_COLUMNS,
+    "ACTIONS": {"value"},
+    "TICKERS": {"permaticker"},
+    "SF3": {"value", "units", "price"},
+    "SF2": {"sharesownedbeforetransaction", "transactionshares", "sharesownedfollowingtransaction",
+            "transactionpricepershare", "transactionvalue", "priceexercisable", "rownum"},
+}
+# SF1 hat rund 100 Kennzahlen (alle Zahlen): dort ist umgekehrt alles Zahl außer diesen Textspalten
+SF1_TEXT_COLUMNS = {"ticker", "dimension", "fiscalperiod"}
+# Höchstens dieser Anteil der Nicht-Leerwerte je Spalte darf bei der Umwandlung verloren gehen, sonst Abbruch
+MAX_LOSS_SHARE = 0.001
 
 # Prüffälle (Survivorship Bias): Kurzname -> (mögliche Ticker, Namensbestandteil zur Unterscheidung)
 CHECK_CASES: list[tuple[str, tuple[str, ...], str]] = [
@@ -134,30 +147,35 @@ def _download(session, link: str, target: Path, table: str) -> None:
         r.close()
 
 
-def _infer_kinds(df: pd.DataFrame) -> dict[str, str]:
-    """Spaltenart aus dem ersten Teil: date / num / text. Leere Spalten werden Text (sicherer als Zahl)."""
+def column_kinds(table: str, columns: Iterable[str]) -> dict[str, str]:
+    """Spaltenart nach festen Vorgaben: date (am Namen) / num (bekannte Zahlspalten) / text (alles Übrige)."""
     kinds = {}
-    for c in df.columns:
+    for c in columns:
         if c in DATE_COLUMNS:
             kinds[c] = "date"
-        elif c in TEXT_COLUMNS:
-            kinds[c] = "text"
+        elif table == "SF1":
+            kinds[c] = "text" if c in SF1_TEXT_COLUMNS else "num"
         else:
-            s = df[c].dropna()
-            kinds[c] = "num" if len(s) and pd.to_numeric(s, errors="coerce").notna().all() else "text"
+            kinds[c] = "num" if c in NUMERIC_COLUMNS.get(table, set()) else "text"
     return kinds
 
 
-def _normalize(df: pd.DataFrame, kinds: dict[str, str]) -> pd.DataFrame:
+def _normalize(df: pd.DataFrame, kinds: dict[str, str], lost: dict[str, int], filled: dict[str, int]) -> pd.DataFrame:
+    """Wandelt die Spalten um und zählt je Spalte Nicht-Leerwerte (filled) und dabei verlorene Werte (lost)."""
     out = {}
     for c, k in kinds.items():
         s = df[c] if c in df.columns else pd.Series([None] * len(df), index=df.index, dtype=object)
         if k == "date":
-            out[c] = pd.to_datetime(s, errors="coerce").astype("datetime64[ns]")
+            conv = pd.to_datetime(s, errors="coerce", format="ISO8601").astype("datetime64[ns]")
         elif k == "num":
-            out[c] = pd.to_numeric(s, errors="coerce").astype("float64")
+            conv = pd.to_numeric(s, errors="coerce").astype("float64")
         else:
-            out[c] = s.astype(object).where(s.notna(), None)
+            conv = s.astype(object).where(s.notna(), None)
+        if k != "text":
+            had = s.notna()
+            filled[c] = filled.get(c, 0) + int(had.sum())
+            lost[c] = lost.get(c, 0) + int((had & conv.isna()).sum())
+        out[c] = conv
     return pd.DataFrame(out, index=df.index)
 
 
@@ -166,10 +184,16 @@ def _schema(kinds: dict[str, str]) -> pa.Schema:
     return pa.schema([(c, t[k]) for c, k in kinds.items()])
 
 
-def zip_to_parquet(zip_path: Path, target: Path, chunksize: int = 500_000) -> int:
-    """Liest die CSV im Zip in Teilen und schreibt eine Parquet-Datei (eine Row Group je Teil). Gibt Zeilen zurück."""
+def zip_to_parquet(zip_path: Path, target: Path, chunksize: int = 500_000, table: str | None = None,
+                   max_loss_share: float = MAX_LOSS_SHARE) -> int:
+    """Liest die CSV im Zip in Teilen und schreibt eine Parquet-Datei (eine Row Group je Teil). Gibt Zeilen zurück.
+    Nicht umwandelbare Werte in Zahl-/Datumsspalten werden leer, gezählt und gemeldet; liegt ihr Anteil in einer
+    Spalte über ``max_loss_share``, bricht die Tabelle ab (die alte Parquet-Datei bleibt dann unverändert)."""
+    table = table or target.stem
     tmp = target.with_name(target.name + ".tmp")
     rows, writer, kinds, schema = 0, None, None, None
+    lost: dict[str, int] = {}
+    filled: dict[str, int] = {}
     try:
         with zipfile.ZipFile(zip_path) as zf:
             members = [m for m in zf.namelist() if m.lower().endswith(".csv")]
@@ -179,16 +203,25 @@ def zip_to_parquet(zip_path: Path, target: Path, chunksize: int = 500_000) -> in
                 for chunk in pd.read_csv(fh, chunksize=chunksize, dtype=str, keep_default_na=False,
                                          na_values=[""]):
                     if kinds is None:
-                        kinds = _infer_kinds(chunk)
+                        kinds = column_kinds(table, chunk.columns)
                         schema = _schema(kinds)
                         writer = pq.ParquetWriter(tmp, schema, compression="zstd")
-                    tbl = pa.Table.from_pandas(_normalize(chunk, kinds), schema=schema, preserve_index=False)
+                    tbl = pa.Table.from_pandas(_normalize(chunk, kinds, lost, filled), schema=schema, preserve_index=False)
                     writer.write_table(tbl)
                     rows += len(chunk)
         if writer is None:                     # leere CSV
             raise SharadarError(f"{zip_path.name}: CSV ohne Zeilen")
         writer.close()
         writer = None
+        too_many = []
+        for c, n in lost.items():
+            if n:
+                msg = f"SHARADAR/{table}: Spalte {c} – {n:,} von {filled[c]:,} Werten nicht umwandelbar (→ leer)"
+                log.warning(msg)
+                if n > max_loss_share * filled[c]:
+                    too_many.append(msg)
+        if too_many:
+            raise SharadarError("; ".join(too_many) + f" – mehr als {max_loss_share:.1%}, Tabelle nicht gespeichert")
         tmp.replace(target)
     finally:
         if writer is not None:
@@ -213,7 +246,7 @@ def sync(tables: Iterable[str] = DEFAULT_TABLES, dest: Path | None = None, *, wi
         zip_path = dest / f"{table}.zip.part"
         try:
             _download(session, link, zip_path, table)
-            rows = zip_to_parquet(zip_path, dest / f"{table}.parquet", chunksize=chunksize)
+            rows = zip_to_parquet(zip_path, dest / f"{table}.parquet", chunksize=chunksize, table=table)
         finally:
             if zip_path.exists():
                 zip_path.unlink()
@@ -231,12 +264,21 @@ def _pf(dest: Path, table: str) -> pq.ParquetFile | None:
 
 def _batches(pf: pq.ParquetFile, columns: list[str]):
     cols = [c for c in columns if c in pf.schema_arrow.names]
+    if not cols:                               # keine der Spalten vorhanden: nur die Zeilenzahl
+        yield pd.DataFrame(index=pd.RangeIndex(pf.metadata.num_rows))
+        return
     for b in pf.iter_batches(columns=cols, batch_size=1_000_000):
         yield b.to_pandas()
 
 
 def _d(x) -> str:
     return "–" if x is None or pd.isna(x) else pd.Timestamp(x).strftime("%Y-%m-%d")
+
+
+def _missing(table: str, have: Iterable[str], needed: Iterable[str], what: str) -> list[str]:
+    """Hinweiszeilen für fehlende Spalten statt Absturz, z. B. „SEP ohne Spalte date – Kurstage nicht prüfbar“."""
+    have = set(have)
+    return [f"- {table} ohne Spalte {c} – {what}" for c in needed if c not in have]
 
 
 def _pct(a: int, b: int) -> str:
@@ -278,6 +320,9 @@ def _tickers_section(t: pd.DataFrame | None) -> list[str]:
     lines = ["## TICKERS (Kurstabelle SEP)", ""]
     if t is None:
         return lines + ["TICKERS fehlt.", ""]
+    lines += _missing("TICKERS", t.columns, ["ticker"], "Prüffälle nicht prüfbar")
+    lines += _missing("TICKERS", t.columns, ["isdelisted"], "aktiv/delistet nicht unterscheidbar")
+    lines += _missing("TICKERS", t.columns, ["lastpricedate"], "Delisting-Jahre nicht prüfbar")
     delisted = t["isdelisted"].astype(str).str.upper().eq("Y") if "isdelisted" in t.columns else pd.Series(False, t.index)
     lines.append(f"- Ticker gesamt (SEP): {len(t):,} · aktiv: {int((~delisted).sum()):,} · "
                  f"delistet: {int(delisted.sum()):,}")
@@ -315,7 +360,8 @@ def _cases_section(dest: Path, t: pd.DataFrame | None) -> list[str]:
     stats: dict[str, list] = {}                # Ticker -> [erster, letzter, Anzahl]
     wanted = {x for h in matched.values() for x in h}
     pf = _pf(dest, "SEP")
-    if pf is not None and wanted:
+    notes = _missing("SEP", pf.schema_arrow.names, ["ticker", "date"], "Kurstage nicht prüfbar") if pf else []
+    if pf is not None and wanted and not notes:
         for b in _batches(pf, ["ticker", "date"]):
             b = b[b["ticker"].isin(wanted)]
             for tk, g in b.groupby("ticker"):
@@ -338,6 +384,7 @@ def _cases_section(dest: Path, t: pd.DataFrame | None) -> list[str]:
             dl = ", ".join(sorted(set(t.loc[t["ticker"].isin(hits), "isdelisted"].astype(str))))
         lines.append(f"| {case} | ja | {', '.join(hits)} | {_d(min(firsts) if firsts else None)} | "
                      f"{_d(max(lasts) if lasts else None)} | {n:,} | {dl} |")
+    lines += [""] + notes if notes else []
     lines += ["", "Gefunden = Eintrag in TICKERS (Tabelle SEP) mit passendem Ticker (auch mit Ziffern-Anhang) und "
               "Namen; Kurstage = Zeilen in SEP.", ""]
     return lines
@@ -348,6 +395,9 @@ def _sf1_section(dest: Path) -> list[str]:
     pf = _pf(dest, "SF1")
     if pf is None:
         return lines + ["SF1 fehlt.", ""]
+    lines += _missing("SF1", pf.schema_arrow.names, ["datekey"], "point-in-time nicht prüfbar")
+    lines += _missing("SF1", pf.schema_arrow.names, ["calendardate", "reportperiod", "dimension", "ticker"],
+                      "zugehörige Auswertung entfällt")
     n = ge_cal = ge_rep = n_cal = n_rep = 0
     gap_cal, gap_rep = [], []
     dims = pd.Series(dtype="int64")
@@ -400,8 +450,11 @@ def _sf1_section(dest: Path) -> list[str]:
 
 def _actions_section(dest: Path) -> list[str]:
     pf = _pf(dest, "ACTIONS")
-    if pf is None or "action" not in pf.schema_arrow.names:
+    if pf is None:
         return []
+    if "action" not in pf.schema_arrow.names:
+        return ["## ACTIONS", ""] + _missing("ACTIONS", pf.schema_arrow.names, ["action"],
+                                             "Ereignisse nicht zählbar") + [""]
     counts = pd.Series(dtype="int64")
     for b in _batches(pf, ["action"]):
         counts = counts.add(b["action"].value_counts(), fill_value=0)

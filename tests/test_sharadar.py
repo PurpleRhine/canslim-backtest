@@ -227,3 +227,65 @@ def test_cli_sharadar_check_and_missing_key(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(config, "_load_dotenv", lambda: None)
     with pytest.raises(SystemExit, match="NASDAQ_DATA_LINK_API_KEY"):
         main(["sharadar", "sync"])
+
+
+# ---------------------------------------------------------------- Nachbesserung C12a
+
+def test_text_in_later_chunk_is_not_lost(tmp_path, monkeypatch):
+    """Reviewer-Fall: contraticker sieht im ersten Teil wie eine Zahl aus, später steht Text."""
+    monkeypatch.setenv("NASDAQ_DATA_LINK_API_KEY", "k")
+    sess = FakeSession({"ACTIONS": "ticker,contraticker\nA,1\nB,2\nC,XYZ\n"}, creating_rounds=0)
+    sharadar.sync(tables=("ACTIONS",), dest=tmp_path, session=sess, sleep=lambda s: None, chunksize=2)
+    df = pd.read_parquet(tmp_path / "ACTIONS.parquet")
+    assert list(df["contraticker"]) == ["1", "2", "XYZ"]
+
+
+def test_unknown_column_stays_text(tmp_path, monkeypatch):
+    """Unbekannte Spalten werden nicht aus dem ersten Teil geraten, sondern als Text gespeichert."""
+    monkeypatch.setenv("NASDAQ_DATA_LINK_API_KEY", "k")
+    sess = FakeSession({"TICKERS": "ticker,foo\nA,1\nB,2\nC,XYZ\n"}, creating_rounds=0)
+    sharadar.sync(tables=("TICKERS",), dest=tmp_path, session=sess, sleep=lambda s: None, chunksize=2)
+    assert list(pd.read_parquet(tmp_path / "TICKERS.parquet")["foo"]) == ["1", "2", "XYZ"]
+
+
+def test_conversion_loss_above_threshold_aborts(tmp_path, monkeypatch):
+    """Bekannte Zahlspalte mit Text in einem späteren Teil: Verlust > 0,1 % → Abbruch mit Tabelle/Spalte/Anzahl."""
+    monkeypatch.setenv("NASDAQ_DATA_LINK_API_KEY", "k")
+    sess = FakeSession({"SEP": "ticker,date,close\nA,2024-01-02,1\nB,2024-01-02,2\nC,2024-01-02,XYZ\n"},
+                       creating_rounds=0)
+    with pytest.raises(sharadar.SharadarError, match=r"SEP.*close.*1 "):
+        sharadar.sync(tables=("SEP",), dest=tmp_path, session=sess, sleep=lambda s: None, chunksize=2)
+    assert not any(tmp_path.iterdir())                 # keine halbe Datei, kein Zip-Rest
+
+
+def test_small_conversion_loss_is_reported(tmp_path, monkeypatch, caplog):
+    monkeypatch.setenv("NASDAQ_DATA_LINK_API_KEY", "k")
+    rows = "".join(f"T{i},2024-01-02\n" for i in range(3000)) + "X,kaputt\n"
+    sess = FakeSession({"SEP": "ticker,date\n" + rows}, creating_rounds=0)
+    with caplog.at_level("WARNING", logger="canslim.data.sharadar"):
+        sharadar.sync(tables=("SEP",), dest=tmp_path, session=sess, sleep=lambda s: None, chunksize=1000)
+    df = pd.read_parquet(tmp_path / "SEP.parquet")
+    assert len(df) == 3001 and df["date"].isna().sum() == 1
+    assert any("SEP" in r.getMessage() and "date" in r.getMessage() and "1 " in r.getMessage()
+               for r in caplog.records)
+
+
+def test_check_survives_missing_columns(tmp_path, monkeypatch):
+    monkeypatch.setenv("CANSLIM_DATA_DIR", str(tmp_path / "data"))
+    dest = tmp_path / "sharadar"
+    dest.mkdir()
+    _write_synthetic(dest)
+    pd.read_parquet(dest / "SEP.parquet").drop(columns=["date"]).to_parquet(dest / "SEP.parquet")
+    pd.read_parquet(dest / "SF1.parquet").drop(columns=["datekey", "dimension"]).to_parquet(dest / "SF1.parquet")
+    pd.read_parquet(dest / "ACTIONS.parquet").drop(columns=["action"]).to_parquet(dest / "ACTIONS.parquet")
+    rep = sharadar.check(dest)
+    assert "SEP ohne Spalte date – Kurstage nicht prüfbar" in rep
+    assert "SF1 ohne Spalte datekey" in rep
+    assert "ACTIONS ohne Spalte action" in rep
+
+    t = pd.read_parquet(dest / "TICKERS.parquet").drop(columns=["ticker", "isdelisted", "lastpricedate"])
+    t.to_parquet(dest / "TICKERS.parquet")
+    rep = sharadar.check(dest)
+    assert "TICKERS ohne Spalte ticker" in rep
+    for v in CLOSES:
+        assert f"{v:.2f}" not in rep
