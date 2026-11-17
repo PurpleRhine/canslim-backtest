@@ -9,6 +9,8 @@
     canslim history --start 2016-01-01                       (Kurshistorie für den Backtest laden)
     canslim report v2c_alles                                 (Diagnose eines gespeicherten Backtests)
     canslim compare 'v6_*' v4L_lang                          (Läufe gegen die Messlatte, eine Zeile je Lauf)
+    canslim sharadar sync [--tables TICKERS SEP] [--with-sf3] (Sharadar nach data/sharadar/ laden, C12a)
+    canslim sharadar check                                    (Stichprobe -> data/runs/sharadar_check.report.md)
 """
 
 from __future__ import annotations
@@ -40,6 +42,13 @@ def main(argv: list[str] | None = None) -> None:
     rp.add_argument("name")
     cp = sub.add_parser("compare", help="Gespeicherte Backtests gegen die Messlatte vergleichen, z. B. compare 'v6_*' v4L_lang")
     cp.add_argument("names", nargs="+")
+    sh = sub.add_parser("sharadar", help="Sharadar-Daten (Nasdaq Data Link) laden bzw. prüfen – nur data/sharadar/")
+    sh_sub = sh.add_subparsers(dest="sharadar_cmd", required=True)
+    sh_sync = sh_sub.add_parser("sync", help="Tabellen per Bulk-Export laden (Schlüssel NASDAQ_DATA_LINK_API_KEY)")
+    sh_sync.add_argument("--tables", nargs="+", default=None,
+                         help="Standard: TICKERS SEP SF1 ACTIONS (SF2 nur hier angeben, sehr groß)")
+    sh_sync.add_argument("--with-sf3", action="store_true", help="zusätzlich SF3 (Institutionen, sehr groß)")
+    sh_sub.add_parser("check", help="zusammengefasster Bericht nach data/runs/sharadar_check.report.md")
     for name in ("screen", "daily", "market", "backtest"):
         p = sub.add_parser(name)
         p.add_argument("--demo", action="store_true", help="synthetische Daten, keine Keys nötig")
@@ -102,6 +111,21 @@ def main(argv: list[str] | None = None) -> None:
         from canslim.backtest.report import compare_runs
 
         print(compare_runs(args.names))
+
+    elif args.cmd == "sharadar":
+        from canslim.data import sharadar
+
+        try:
+            if args.sharadar_cmd == "sync":
+                for table, info in sharadar.sync(args.tables or sharadar.DEFAULT_TABLES,
+                                                 with_sf3=args.with_sf3).items():
+                    print(f"{table}: {info['rows']:,} Zeilen (Datenstand {info['snapshot'] or '?'}, "
+                          f"{info['seconds']:.0f} s)")
+            else:
+                sharadar.check()
+                print("Bericht: data/runs/sharadar_check.report.md")
+        except sharadar.SharadarError as e:
+            raise SystemExit(f"Sharadar: {e}") from None
 
     elif args.cmd == "resume":
         from canslim.data import store
