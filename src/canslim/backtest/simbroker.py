@@ -106,6 +106,14 @@ class SimBroker:
             if sym not in self.held:
                 self.stops.pop(sym, None)
 
+    def force_close(self, sym, d, px, reason) -> None:
+        """Ganze Position ohne Order zum Kurs px schließen und offene Orders streichen (Delisting, C12b)."""
+        if sym not in self.held:
+            return
+        self.cancel_orders(sym)
+        self.buys = [o for o in self.buys if o["symbol"] != sym]
+        self._fill_sell(sym, d, self.held[sym]["qty"], float(px), reason)
+
     def _fill_buy(self, sym, d, qty, px, reason) -> None:
         self._cash -= qty * px
         h = self.held.get(sym)

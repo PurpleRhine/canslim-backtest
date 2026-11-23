@@ -129,7 +129,7 @@ def test_http_error_does_not_leak_key(tmp_path, monkeypatch):
 
 
 def test_default_tables_and_sf3_option():
-    assert sharadar.DEFAULT_TABLES == ("TICKERS", "SEP", "SF1", "ACTIONS")
+    assert sharadar.DEFAULT_TABLES == ("TICKERS", "SEP", "SF1", "ACTIONS", "SFP")
     assert "SF3" not in sharadar.resolve_tables(None, with_sf3=False)
     assert sharadar.resolve_tables(None, with_sf3=True)[-1] == "SF3"
     assert sharadar.resolve_tables(["sep", "SF2"], with_sf3=False) == ("SEP", "SF2")
