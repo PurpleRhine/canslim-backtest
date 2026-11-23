@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import os
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -85,10 +86,13 @@ class EdgarClient:
         if f.exists() and (self.frozen or (time.time() - f.stat().st_mtime) < max_age_h * 3600):
             return json.loads(gzip.decompress(f.read_bytes()) if packed else f.read_text())
         r = self.fetch(url)
+        # atomar über eindeutige tmp-Datei: parallele Backtests (run_jobs) lesen nie eine halb geschriebene Datei
+        tmp = f.with_name(f"{f.name}.{os.getpid()}.tmp")
         if packed:
-            f.write_bytes(gzip.compress(r.content))
+            tmp.write_bytes(gzip.compress(r.content))
         else:
-            f.write_text(r.text)
+            tmp.write_text(r.text)
+        tmp.replace(f)
         return r.json()
 
     def fetch(self, url: str) -> requests.Response:
