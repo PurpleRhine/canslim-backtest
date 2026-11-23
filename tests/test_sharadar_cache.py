@@ -239,7 +239,7 @@ def test_load_cache_bars_only_from_since(built):
 
 # ---------------------------------------------------------------- Delisting
 
-def _delist_run(close_delisted: bool, monkeypatch):
+def _delist_run(close_delisted: bool, monkeypatch, delisted=frozenset({"SYN001"})):
     bars = SyntheticPriceProvider(n_symbols=12, days=420).get_bars()
     idx = bars["SPY"].index
     last = idx[360]
@@ -254,7 +254,8 @@ def _delist_run(close_delisted: bool, monkeypatch):
 
     monkeypatch.setattr(engine, "manage_day", fake_manage_day)
     monkeypatch.setattr(engine, "eligible_symbols", lambda stocks, s, e: set(stocks))
-    cfg = BacktestConfig(start=idx[340], end=idx[-1], allow_missing_must=True, close_delisted=close_delisted)
+    cfg = BacktestConfig(start=idx[340], end=idx[-1], allow_missing_must=True, close_delisted=close_delisted,
+                         delisted_symbols=delisted)
     return run_backtest(bars, cfg), bars, last, idx
 
 
@@ -265,6 +266,18 @@ def test_delisting_closes_position_at_last_close(monkeypatch):
     assert t["exit_date"] == idx[idx.get_loc(last) + 1]                  # erster Handelstag ohne Kurs
     assert t["exit_price"] == pytest.approx(float(bars["SYN001"]["close"].iloc[-1]), rel=1e-6)
     assert res.positions.iloc[-1] == 0
+
+
+def test_series_end_of_active_stock_is_no_delisting(monkeypatch):
+    """Datenstand SEP einen Tag hinter SFP: aktive Aktie (nicht isdelisted) darf nicht als DELIST schließen."""
+    res, _, _, _ = _delist_run(True, monkeypatch, delisted=frozenset())
+    t = res.trades.set_index("symbol").loc["SYN001"]
+    assert t["reason_out"] == "open"
+
+
+def test_load_delisted_from_tickers(built):
+    _, dest, _ = built
+    assert _sc().load_delisted(dest) == {"DEAD1", "OTCD"}
 
 
 def test_without_switch_delisted_position_stays_frozen(monkeypatch):
@@ -335,3 +348,48 @@ def test_end_to_end_backtest_with_sharadar_source(tmp_path, monkeypatch):
     assert summary["meta"]["data_source"] == "sharadar"
     assert "Sharadar" in summary["meta"]["fundamentals"]
     assert out["stats"]
+
+
+def test_report_and_compare_use_bars_of_the_runs_source(tmp_path, monkeypatch):
+    """Nach einem Sharadar-Lauf lesen Diagnose, Analyse-Dateien und compare die Kurse aus dem Sharadar-Cache,
+    alte Läufe weiter aus data/bars (gemischter Vergleich)."""
+    from canslim.backtest import diagnose, forward
+    from canslim.backtest.report import compare_runs
+    from canslim.cli import main
+    from canslim.data import store
+
+    test_end_to_end_backtest_with_sharadar_source(tmp_path, monkeypatch)
+    assert not (tmp_path / "bars").exists()                     # keine Alpaca-Ablage vorhanden
+    assert _sc().bars_dir_for_run({"data_source": "sharadar"}) == tmp_path / "sharadar_cache" / "bars"
+    assert _sc().bars_dir_for_run({}) == tmp_path / "bars"
+    assert _sc().run_meta("sh_e2e")["data_source"] == "sharadar"
+
+    seen = {}
+    orig = diagnose._bars
+
+    def spy_bars(*a, **kw):
+        out = orig(*a, **kw)
+        seen.update(out)
+        return out
+
+    monkeypatch.setattr(diagnose, "_bars", spy_bars)
+    main(["report", "sh_e2e"])
+    assert "SPY" in seen and len(seen) > 1
+    fw = pd.read_parquet(tmp_path / "runs" / "sh_e2e.forward.analysis.parquet")
+    assert fw["spy_ret_21"].notna().any() and fw["ret_21"].notna().any()
+    mk = pd.read_parquet(tmp_path / "runs" / "sh_e2e.market.analysis.parquet")
+    cache_spy = pd.read_parquet(tmp_path / "sharadar_cache" / "bars" / "SPY.parquet")["close"]
+    assert len(mk) and mk.set_index("date")["spy_close"].iloc[-1] == pytest.approx(float(cache_spy.iloc[-1]))
+    curves = pd.read_parquet(tmp_path / "runs" / "sh_e2e.curves.parquet").drop(columns="market", errors="ignore")
+    curves.to_parquet(tmp_path / "runs" / "sh_e2e.curves.parquet")             # Ersatz-Marktzustand aus dem Cache
+    assert forward.market_analysis("sh_e2e")["market"].notna().any()
+
+    # gemischter Vergleich: alter Lauf (ohne data_source) mit Alpaca-SPY aus data/bars
+    eq = pd.read_parquet(tmp_path / "runs" / "sh_e2e.equity.parquet")
+    eq.to_parquet(tmp_path / "runs" / "alt.equity.parquet")
+    spy = pd.read_parquet(tmp_path / "sharadar_cache" / "bars" / "SPY.parquet")
+    store.save_bars("SPY", spy.mul(np.linspace(1.0, 2.0, len(spy)), axis=0))       # anderer Verlauf
+    out = compare_runs(["sh_e2e", "alt"])
+    rows = {l.split("|")[1].strip(): l for l in out.splitlines() if l.startswith("| **")}
+    assert "–" not in rows["**sh_e2e**"].split("|")[2]                     # bewertet mit SPY aus dem Cache
+    assert rows["**sh_e2e**"] != rows["**alt**"].replace("**alt**", "**sh_e2e**")   # andere SPY-Quelle

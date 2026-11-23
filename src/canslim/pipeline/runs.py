@@ -202,7 +202,8 @@ def run_backtest_with_report(start: str | None = None, end: str | None = None, d
         if not sic_map:
             log.warning("Keine SIC-Codes – ohne Gruppen fehlt G-05 (MUST): höchstens Tier C, also keine Käufe.")
     cfg = BacktestConfig(start=start_ts, end=end_ts, allow_missing_must=demo, screen_weekdays=weekdays,
-                         close_delisted=source == "sharadar")
+                         close_delisted=source == "sharadar",
+                         delisted_symbols=frozenset(sharadar_cache.load_delisted()) if source == "sharadar" else None)
     if source == "alpaca":
         exchanges = store.load_exchanges()
     res = run_backtest(bars, cfg, fund, exchanges=exchanges, sic_map=sic_map)

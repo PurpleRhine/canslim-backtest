@@ -7,7 +7,8 @@ Beantwortet, WO die Strategie Rendite liegen lässt – getrennt nach Auswahl, E
     B  Kurs nach jedem Verkauf: höchster/tiefster Kurs in den 6 Monaten danach, je Verkaufsregel.
     C  Kaufsignal-Varianten: dieselben Aufnahmen mit verschiedenen Einstiegen, je 6 Monate gehalten.
     D  Große Gewinner: wann und mit welchem Volumen sie über das Pivot liefen.
-Eingaben: data/runs/<name>.screens/.trades/.curves.parquet und die Kursablage (data/bars).
+Eingaben: data/runs/<name>.screens/.trades/.curves.parquet und die Kursablage des Laufs (data/bars bzw. bei
+Sharadar-Läufen data/sharadar_cache/bars).
 Alles rein beschreibend; keine Regel wird geändert. Survivorship Bias gilt hier besonders: "einfach halten"
 sieht zu gut aus, weil Pleiten in den Daten fehlen.
 """
@@ -22,6 +23,7 @@ import pandas as pd
 
 from canslim.backtest.report import _json_default, _num, _pct, _table
 from canslim.config import P, data_dir
+from canslim.data.sharadar_cache import bars_dir_for_run
 
 HORIZONS = {"3 M": 63, "6 M": 126, "12 M": 252}
 GAP_DAYS = 30                 # neue "Aufnahme", wenn die Aktie > 30 Tage nicht auf der Liste stand
@@ -29,9 +31,10 @@ BIG_GAIN = 50                 # "großer Gewinner": +50 % in 6 Monaten
 
 
 # --------------------------------------------------------------------------- Daten
-def _bars(symbols, cols=("open", "close", "volume")) -> dict[str, pd.DataFrame]:
+def _bars(symbols, cols=("open", "close", "volume"), bars_dir: Path | None = None) -> dict[str, pd.DataFrame]:
+    """bars_dir: Kursablage des Laufs (sharadar_cache.bars_dir_for_run); Standard data/bars."""
     out = {}
-    d = data_dir() / "bars"
+    d = bars_dir or data_dir() / "bars"
     for s in sorted(set(symbols)):
         f = d / f"{s}.parquet"
         if f.exists():
@@ -122,7 +125,7 @@ def compute_diagnosis(name: str) -> dict:
     watch_rows = scr[scr["tier"].isin(["A", "B"]) & scr["timing"].isin(["near_pivot", "building"])]
     ab_rows = scr[scr["tier"].isin(["A", "B"])]
     syms = set(scr["symbol"]) | set(trades["symbol"] if len(trades) else []) | {"SPY"}
-    bars = _bars(syms)
+    bars = _bars(syms, bars_dir=bars_dir_for_run(bt.get("meta") if isinstance(bt, dict) else None))
     spy = bars.get("SPY")
 
     # ---------------------------------------------------------------- Kopf: Lauf, Strategie vs. SPY

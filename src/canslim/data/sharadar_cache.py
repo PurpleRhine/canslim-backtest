@@ -311,3 +311,32 @@ def load_sic_map(dest: Path | None = None) -> dict[str, dict]:
 
 def fundamentals_path(dest: Path | None = None) -> Path:
     return Path(dest or cache_dir()) / "fundamentals.parquet"
+
+
+def load_delisted(dest: Path | None = None) -> set[str]:
+    """Ticker, die laut TICKERS delistet sind (isdelisted == "Y"). Nur sie schließt der Backtest als DELIST –
+    endet eine aktive Aktie früher als SPY (SEP- und SFP-Datenstand einen Tag auseinander), bleibt sie offen."""
+    f = Path(dest or cache_dir()) / "tickers.parquet"
+    if not f.exists():
+        return set()
+    t = pd.read_parquet(f, columns=["ticker", "isdelisted"])
+    return set(t.loc[t["isdelisted"].astype(str).str.upper() == "Y", "ticker"].astype(str))
+
+
+# ---------------------------------------------------------------- Auswertung gespeicherter Läufe
+
+def run_meta(name: str, runs: Path | None = None) -> dict:
+    """meta aus data/runs/<name>.summary.json (leer, wenn nicht vorhanden oder unlesbar)."""
+    f = Path(runs or config.data_dir() / "runs") / f"{name}.summary.json"
+    try:
+        return (json.loads(f.read_text(encoding="utf-8")).get("meta") or {}) if f.exists() else {}
+    except (ValueError, AttributeError):
+        return {}
+
+
+def bars_dir_for_run(meta: dict | None) -> Path:
+    """Kursablage, mit der ein Lauf gerechnet wurde: Sharadar-Cache bei meta.data_source == "sharadar",
+    sonst data/bars (Alpaca, alle älteren Läufe). Für Bericht, Diagnose, Analyse-Dateien und compare."""
+    if (meta or {}).get("data_source") == "sharadar":
+        return cache_dir() / "bars"
+    return config.data_dir() / "bars"

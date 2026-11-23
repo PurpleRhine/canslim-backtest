@@ -27,8 +27,8 @@ SLOPE_DAYS = 20
 HIGH_DAYS = 252                     # 52 Wochen
 
 
-def _closes(symbol: str) -> pd.Series | None:
-    f = data_dir() / "bars" / f"{symbol}.parquet"
+def _closes(symbol: str, bars_dir: Path | None = None) -> pd.Series | None:
+    f = (bars_dir or data_dir() / "bars") / f"{symbol}.parquet"
     if not f.exists():
         return None
     s = pd.read_parquet(f, columns=["close"])["close"].astype("float64").sort_index()
@@ -62,12 +62,13 @@ def _targets(calendar: pd.DatetimeIndex, dates: np.ndarray, horizons=FORWARD_HOR
     return out
 
 
-def forward_analysis(screens: pd.DataFrame, horizons=FORWARD_HORIZONS) -> pd.DataFrame:
-    """Screens + ret_<h> und spy_ret_<h>. Je Symbol wird die Kursdatei genau einmal gelesen."""
+def forward_analysis(screens: pd.DataFrame, horizons=FORWARD_HORIZONS, bars_dir: Path | None = None) -> pd.DataFrame:
+    """Screens + ret_<h> und spy_ret_<h>. Je Symbol wird die Kursdatei genau einmal gelesen.
+    bars_dir: Kursablage des Laufs (Standard data/bars)."""
     out = screens.reset_index(drop=True).copy()
     dates = pd.to_datetime(out["date"]).to_numpy(dtype="datetime64[ns]")
     ret = {h: np.full(len(out), np.nan) for h in horizons}
-    spy = _closes("SPY")
+    spy = _closes("SPY", bars_dir)
     if spy is not None:
         spy_t = _targets(spy.index, dates, horizons)
         r = _window_returns(spy, dates, spy_t)
@@ -77,7 +78,7 @@ def forward_analysis(screens: pd.DataFrame, horizons=FORWARD_HORIZONS) -> pd.Dat
         for h in horizons:
             out[f"spy_ret_{h}"] = np.nan
     for sym, rows in out.groupby("symbol", sort=False).groups.items():
-        close = _closes(str(sym))
+        close = _closes(str(sym), bars_dir)
         if close is None or close.empty:
             continue
         pos = np.asarray(rows)
@@ -90,6 +91,18 @@ def forward_analysis(screens: pd.DataFrame, horizons=FORWARD_HORIZONS) -> pd.Dat
     for h in horizons:
         out[f"ret_{h}"] = ret[h]
     return out[list(screens.columns) + [f"{p}_{h}" for p in ("ret", "spy_ret") for h in horizons]]
+
+
+def _is_sharadar(name: str) -> bool:
+    from canslim.data.sharadar_cache import run_meta
+
+    return run_meta(name).get("data_source") == "sharadar"
+
+
+def _run_bars_dir(name: str) -> Path:
+    from canslim.data.sharadar_cache import bars_dir_for_run, run_meta
+
+    return bars_dir_for_run(run_meta(name))
 
 
 def _run_period(name: str, screens: pd.DataFrame | None) -> tuple[pd.Timestamp | None, pd.Timestamp | None, pd.Series]:
@@ -106,26 +119,29 @@ def _run_period(name: str, screens: pd.DataFrame | None) -> tuple[pd.Timestamp |
     return None, None, pd.Series(dtype=object)
 
 
-def _timeline_states() -> pd.Series:
+def _timeline_states(bars_dir: Path | None = None) -> pd.Series:
     """Ersatz, wenn curves.parquet keinen Marktzustand hat: Marktrichtung aus market_indexes.parquet bzw. den
-    Index-Kursen der Ablage (mit ETF-Volumen) – kann vom Zustand im Lauf abweichen."""
+    Index-Kursen der Ablage (mit ETF-Volumen) – kann vom Zustand im Lauf abweichen. Mit bars_dir (Sharadar-Lauf)
+    nur die Index-Kurse dieser Ablage (market_indexes.parquet stammt aus dem Live-Screen mit Alpaca-Daten)."""
     from canslim.config import P
-    from canslim.data.store import load_bars, load_market_indexes
+    from canslim.data.store import load_market_indexes
     from canslim.market.direction import compute_market_timeline
 
-    idx = load_market_indexes()
+    idx = {} if bars_dir is not None else load_market_indexes()
     if not idx:
+        d = bars_dir or data_dir() / "bars"
         syms = P("implementation", "market", "direction_indexes", default=["SPY", "QQQ"]) or ["SPY", "QQQ"]
-        idx = {s: b for s in syms if (b := load_bars(s)) is not None}
+        idx = {s: pd.read_parquet(d / f"{s}.parquet") for s in syms if (d / f"{s}.parquet").exists()}
     if not idx:
         return pd.Series(dtype=object)
     return compute_market_timeline(idx).states
 
 
 def market_analysis(name: str, screens: pd.DataFrame | None = None) -> pd.DataFrame:
-    """Eine Zeile je SPY-Handelstag im Zeitraum des Laufs."""
+    """Eine Zeile je SPY-Handelstag im Zeitraum des Laufs (SPY aus der Kursablage des Laufs)."""
     cols = ["date", "spy_close", "spy_sma200", "spy_sma200_slope_20_pct", "spy_pct_from_52w_high", "market"]
-    spy = _closes("SPY")
+    bars_dir = _run_bars_dir(name)
+    spy = _closes("SPY", bars_dir)
     start, end, market = _run_period(name, screens)
     if spy is None or start is None:
         return pd.DataFrame(columns=cols)
@@ -137,7 +153,7 @@ def market_analysis(name: str, screens: pd.DataFrame | None = None) -> pd.DataFr
         "spy_pct_from_52w_high": (spy / spy.rolling(HIGH_DAYS, min_periods=HIGH_DAYS).max() - 1) * 100,
     }).loc[start:end]
     if not len(market.dropna()):
-        market = _timeline_states()
+        market = _timeline_states(bars_dir if _is_sharadar(name) else None)
     m = market.copy()
     m.index = pd.DatetimeIndex(m.index)
     m = m[~m.index.duplicated(keep="last")].dropna()
@@ -155,6 +171,6 @@ def save_analysis(name: str) -> list[Path]:
         return []
     screens = pd.read_parquet(scr_f)
     out = [runs / f"{name}.forward.analysis.parquet", runs / f"{name}.market.analysis.parquet"]
-    forward_analysis(screens).to_parquet(out[0])
+    forward_analysis(screens, bars_dir=_run_bars_dir(name)).to_parquet(out[0])
     market_analysis(name, screens).to_parquet(out[1])
     return out
