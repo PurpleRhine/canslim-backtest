@@ -813,7 +813,8 @@ def _json_default(x):
 
 def compare_runs(names: list[str], runs: Path | None = None, spy: pd.Series | None = None) -> str:
     """Kurzvergleich gespeicherter Backtests (data/runs/<name>.equity.parquet) gegen die Messlatte – eine Zeile
-    je Lauf statt kompletter Berichte. names dürfen Muster enthalten (v6_*). spy: SPY-Schlusskurse (Standard: Ablage)."""
+    je Lauf statt kompletter Berichte. names dürfen Muster enthalten (v6_*). spy: SPY-Schlusskurse für alle Läufe
+    (Standard: je Lauf aus seiner Kursablage – data/bars bzw. bei Sharadar-Läufen data/sharadar_cache/bars)."""
     from fnmatch import fnmatch
 
     from canslim.data import store
@@ -824,13 +825,24 @@ def compare_runs(names: list[str], runs: Path | None = None, spy: pd.Series | No
     chosen = list(dict.fromkeys(chosen))
     if not chosen:
         return f"Keine Läufe gefunden für {', '.join(names)} in {runs}"
-    if spy is None:
-        b = store.load_bars("SPY")
-        spy = b["close"] if b is not None else pd.Series(dtype=float)
+    from canslim.data.sharadar_cache import bars_dir_for_run, run_meta
+
+    spy_by_dir: dict = {}
+
+    def spy_for(n: str) -> pd.Series:
+        """SPY aus der Kursablage des Laufs (Sharadar-Cache bzw. data/bars), je Ablage einmal gelesen."""
+        if spy is not None:
+            return spy
+        d = bars_dir_for_run(run_meta(n, runs))
+        if d not in spy_by_dir:
+            f = d / "SPY.parquet"
+            spy_by_dir[d] = pd.read_parquet(f)["close"] if f.exists() else pd.Series(dtype=float)
+        return spy_by_dir[d]
+
     rows, spy_row = [], None
     for n in chosen:
         eq = pd.read_parquet(runs / f"{n}.equity.parquet").iloc[:, 0]
-        bm = benchmark(eq, spy.astype("float64"))
+        bm = benchmark(eq, spy_for(n).astype("float64"))
         if not bm:
             rows.append([n] + ["–"] * 15)
             continue

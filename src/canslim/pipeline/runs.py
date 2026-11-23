@@ -126,6 +126,18 @@ def load_history(start: date, end: date | None = None, batch: int = 300) -> dict
     return {"symbols": len(first), "first_year_counts": {int(k): int(v) for k, v in years.items()}}
 
 
+DATA_SOURCES = ("alpaca", "sharadar")
+
+
+def data_source() -> str:
+    """Backtest-Datenquelle (implementation.data.source, C12b): alpaca = data/bars + SEC EDGAR (bisher),
+    sharadar = data/sharadar_cache (survivorship-frei, aus `canslim sharadar build-cache`)."""
+    src = str(P("implementation", "data", "source", default="alpaca") or "alpaca").lower()
+    if src not in DATA_SOURCES:
+        raise SystemExit(f"Unbekannte implementation.data.source: {src} (erlaubt: {', '.join(DATA_SOURCES)})")
+    return src
+
+
 def run_backtest_with_report(start: str | None = None, end: str | None = None, demo: bool = False,
                              screen_days: str | None = None, name: str | None = None,
                              overrides: list[str] | None = None) -> dict:
@@ -146,8 +158,16 @@ def run_backtest_with_report(start: str | None = None, end: str | None = None, d
     screen_days = screen_days or ",".join(P("implementation", "schedule", "full_screen_days", default=["MON", "THU"]))
     days = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4}
     weekdays = tuple(days[d.strip().lower()[:3]] for d in screen_days.split(","))
+    source = "demo" if demo else data_source()
     if demo:
         bars = SyntheticPriceProvider(n_symbols=60, days=900).get_bars()
+    elif source == "sharadar":
+        from canslim.data import sharadar_cache
+
+        # survivorship-frei aus data/sharadar_cache (C12b), ohne SEC-/Alpaca-Zugriff; bei spätem Start nur die
+        # Kurse ab Start − Vorlauf laden (wie der Live-Screen: LOOKBACK_DAYS × 1,5 Kalendertage)
+        since = pd.Timestamp(start) - pd.Timedelta(days=LOOKBACK_DAYS * 1.5) if start else None
+        bars = sharadar_cache.load_cache_bars(since=since, columns=BAR_COLUMNS, dtype="float32")
     else:
         # float32: halber Speicher bei ~10 Jahren × einigen tausend Aktien (Kurse brauchen keine 15 Stellen);
         # nur die Spalten, die Indikatoren, Screen und Bericht brauchen (ohne trade_count, vwap)
@@ -157,21 +177,44 @@ def run_backtest_with_report(start: str | None = None, end: str | None = None, d
     spy = bars["SPY"].index
     start_ts = pd.Timestamp(start) if start else spy[min(300, len(spy) - 1)]
     end_ts = pd.Timestamp(end) if end else spy[-1]
-    fund = None if demo else make_fundamentals(frozen=True)       # SEC-Stand einfrieren: kein Neuladen je Lauf
+    exchanges = None
+    if source == "sharadar":
+        from canslim.data import sharadar_cache
+        from canslim.pipeline.fundamentals_source import SharadarFundamentals
+
+        fpath = sharadar_cache.fundamentals_path()
+        if not fpath.exists():
+            raise SystemExit(sharadar_cache.missing_cache_message())
+        fund = SharadarFundamentals(fpath)
+        cached = sharadar_cache.load_sic_map()
+        sic_map = {s: cached[s] for s in sorted(bars) if s in cached and cached[s].get("sic")}
+        exchanges = sharadar_cache.load_exchanges()
+    else:
+        fund = None if demo else make_fundamentals(frozen=True)   # SEC-Stand einfrieren: kein Neuladen je Lauf
     if demo:
         sic_map = demo_sic_map(list(bars))
+    elif source == "sharadar":
+        if not sic_map:
+            log.warning("Keine SIC-Codes – ohne Gruppen fehlt G-05 (MUST): höchstens Tier C, also keine Käufe.")
     else:
         # alle Symbole der Kursablage: auch Aktien, die nur früher im Universum waren, brauchen ihre Gruppe
         sic_map = load_sic_map(sorted(bars), fund, refresh=False)
         if not sic_map:
             log.warning("Keine SIC-Codes – ohne Gruppen fehlt G-05 (MUST): höchstens Tier C, also keine Käufe.")
-    cfg = BacktestConfig(start=start_ts, end=end_ts, allow_missing_must=demo, screen_weekdays=weekdays)
-    res = run_backtest(bars, cfg, fund, exchanges=None if demo else store.load_exchanges(), sic_map=sic_map)
+    cfg = BacktestConfig(start=start_ts, end=end_ts, allow_missing_must=demo, screen_weekdays=weekdays,
+                         close_delisted=source == "sharadar",
+                         delisted_symbols=frozenset(sharadar_cache.load_delisted()) if source == "sharadar" else None)
+    if source == "alpaca":
+        exchanges = store.load_exchanges()
+    res = run_backtest(bars, cfg, fund, exchanges=exchanges, sic_map=sic_map)
     meta = {"runtime_min": round((time.time() - t0) / 60, 1), "demo": demo, "overrides": overrides or [],
             "screen_days": screen_days,
             "fundamentals": "SEC EDGAR (point-in-time)" if fund is not None else "keine (Demo bzw. SEC_USER_AGENT fehlt)",
             "groups": f"SIC-Codes für {len(sic_map)} Aktien" if sic_map else "keine",
             "first_bar": str(spy[0].date()), "start": str(start_ts.date()), "end": str(end_ts.date())}
+    if source == "sharadar":                     # Alpaca-Läufe: Metadaten unverändert
+        meta["fundamentals"] = "Sharadar SF1 ARQ/ARY (point-in-time, datekey)"
+        meta["data_source"] = "sharadar"
     md, summary = build_report(res, bars, cfg, meta)
     stem = store.runs_dir() / (name or f"backtest_{start_ts.date()}_{end_ts.date()}")
     save_backtest(stem, res, md, summary, meta)

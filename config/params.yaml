@@ -230,6 +230,14 @@ implementation:
                                            # null -> Buchwerte je Börse. Geprüft am damals gehandelten Kurs.
     min_avg_dollar_volume: 5000000         # USD/Tag (Ø 50 Tage)
     min_avg_volume_shares: 300000
+  data:                                    # C12b, Regelwerk §12.1 „Datenquelle Sharadar im Backtest“
+    source: "alpaca"                       # Backtest-Quelle: alpaca (data/bars + SEC EDGAR, bisher) | sharadar
+                                           # (data/sharadar_cache aus `canslim sharadar build-cache`, inkl. Delistings)
+    # nur für build-cache: welche Sharadar-Titel ins Universum kommen (TICKERS, Tabelle SEP)
+    sharadar_categories: ["Domestic Common Stock", "Domestic Common Stock Primary Class",
+                          "Domestic Common Stock Secondary Class"]
+    sharadar_exchanges: ["NYSE", "NASDAQ", "NYSEMKT"]   # wie Alpaca NYSE/NASDAQ/AMEX (NYSEMKT = früher AMEX)
+    sharadar_delisted_exchanges: ["OTC"]   # delistete Firmen, die zuletzt außerbörslich gehandelt wurden (z. B. LEHMQ)
   technicals:
     rs_lookback_days: 252
     rs_weights: [0.4, 0.2, 0.2, 0.2]       # Gewichtung der Quartale (jüngstes zuerst), IBD-ähnlich
