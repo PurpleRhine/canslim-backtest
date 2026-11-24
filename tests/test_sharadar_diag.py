@@ -1,6 +1,6 @@
 """C14: Diagnose-Schalter für Sharadar-Läufe (implementation.data).
 
-sharadar_survivors_only, sharadar_fundamentals (sf1|edgar), market_source (universe|alpaca) – nur mit
+sharadar_universe (all|survivors|alpaca), sharadar_fundamentals (sf1|edgar), market_source (universe|alpaca) – nur mit
 source: sharadar wirksam, Standard = bisheriges Verhalten. Alles offline mit synthetischen Daten.
 """
 
@@ -15,7 +15,7 @@ from canslim.config import P
 from canslim.pipeline.runs import BAR_COLUMNS as RUN_COLUMNS   # Spalten wie im Backtest (mit *_raw)
 from canslim.data.prices import SyntheticPriceProvider
 
-DIAG_KEYS = ("sharadar_survivors_only", "sharadar_fundamentals", "market_source")
+DIAG_KEYS = ("sharadar_universe", "sharadar_fundamentals", "market_source")
 
 
 class Stop(Exception):
@@ -118,7 +118,8 @@ def _run(syn, name="d"):
 
 def test_defaults_in_params():
     d = P("implementation", "data")
-    assert d["sharadar_survivors_only"] is False
+    assert d["sharadar_universe"] == "all"
+    assert "sharadar_survivors_only" not in d
     assert d["sharadar_fundamentals"] == "sf1"
     assert d["market_source"] == "universe"
 
@@ -143,7 +144,7 @@ def test_defaults_change_nothing_against_previous_sharadar_run(env, monkeypatch)
     monkeypatch.setattr(engine, "run_backtest", keep)
     _run(syn, "sh_def")
     summary = json.loads((tmp_path / "runs" / "sh_def.summary.json").read_text())
-    assert summary["meta"]["data_diag"] == {"sharadar_survivors_only": False, "sharadar_fundamentals": "sf1",
+    assert summary["meta"]["data_diag"] == {"sharadar_universe": "all", "sharadar_fundamentals": "sf1",
                                             "market_source": "universe"}
     assert "Sharadar SF1" in summary["meta"]["fundamentals"]
 
@@ -169,7 +170,7 @@ def test_defaults_set_explicitly_give_same_arguments(env, monkeypatch):
     a = _capture(monkeypatch)
     with pytest.raises(Stop):
         _run(syn)
-    _set(monkeypatch, sharadar_survivors_only=False, sharadar_fundamentals="sf1", market_source="universe")
+    _set(monkeypatch, sharadar_universe="all", sharadar_fundamentals="sf1", market_source="universe")
     b = _capture(monkeypatch)
     with pytest.raises(Stop):
         _run(syn)
@@ -180,12 +181,12 @@ def test_defaults_set_explicitly_give_same_arguments(env, monkeypatch):
 
 # ---------------------------------------------------------------- 1. nur Überlebende
 
-def test_survivors_only_drops_delisted_everywhere(env, monkeypatch):
+def test_universe_survivors_drops_delisted_everywhere(env, monkeypatch):
     from canslim.data import sharadar_cache
 
     _, syn = env
     _no_network(monkeypatch)
-    _set(monkeypatch, sharadar_survivors_only=True)
+    _set(monkeypatch, sharadar_universe="survivors")
     seen = _capture(monkeypatch)
     with pytest.raises(Stop):
         _run(syn)
@@ -197,6 +198,109 @@ def test_survivors_only_drops_delisted_everywhere(env, monkeypatch):
     assert len([s for s in bars if s.startswith("SYN")]) == 24 - len(dead)
     assert not dead & set(seen["exchanges"]) and not dead & set(seen["sic_map"])
     assert seen["cfg"].delisted_symbols == frozenset()
+
+
+def _shrink_alpaca(tmp_path, drop=("SYN003", "SYN007"), head=100, tail=10):
+    """Alpaca-Ablage: einige Cache-Aktien fehlen, SPY beginnt später und endet früher als im Cache."""
+    for s in drop:
+        (tmp_path / "bars" / f"{s}.parquet").unlink()
+    f = tmp_path / "bars" / "SPY.parquet"
+    spy = pd.read_parquet(f)
+    spy.iloc[head:-tail].to_parquet(f)
+    return spy.index[head], spy.index[-tail - 1]
+
+
+def test_universe_alpaca_is_cache_intersect_store_plus_index_etfs(env, monkeypatch):
+    from canslim.data import sharadar_cache
+
+    tmp_path, syn = env
+    _shrink_alpaca(tmp_path)
+    _no_network(monkeypatch)
+    _set(monkeypatch, sharadar_universe="alpaca")
+    seen = _capture(monkeypatch)
+    with pytest.raises(Stop):
+        _run(syn)
+    store_syms = {f.stem for f in (tmp_path / "bars").glob("*.parquet")}
+    cache_syms = {f.stem for f in (tmp_path / "sharadar_cache" / "bars").glob("*.parquet")}
+    want = (cache_syms & store_syms) | {"SPY", "QQQ", "DIA"}
+    bars = seen["bars"]
+    assert set(bars) == want and "SYN003" not in bars and "SYN007" not in bars
+    assert set(seen["exchanges"]) <= want and set(seen["sic_map"]) <= want
+    assert seen["cfg"].delisted_symbols == frozenset(sharadar_cache.load_delisted() & want)
+
+
+def test_universe_alpaca_counts_store_symbols_missing_in_cache(env, monkeypatch):
+    from canslim.pipeline import runs
+
+    tmp_path, syn = env
+    _shrink_alpaca(tmp_path)
+    _no_network(monkeypatch)
+    _set(monkeypatch, sharadar_universe="alpaca")
+    out = _run(syn, "sh_alp")
+    assert out["stats"]
+    meta = json.loads((tmp_path / "runs" / "sh_alp.summary.json").read_text())["meta"]
+    miss = meta["data_diag"]["alpaca_missing_in_cache"]
+    # Alpaca-Ablage SYN000..SYN119 ohne SYN003/SYN007, Cache SYN000..SYN023 -> SYN024..SYN119 fehlen im Cache
+    assert miss["count"] == 96
+    assert len(miss["examples"]) == 20 and miss["examples"][0] == "SYN024"
+    assert meta["data_diag"]["sharadar_universe"] == "alpaca"
+    assert runs.same_symbol_key("BRK.B") == runs.same_symbol_key("BRK-B") == runs.same_symbol_key("brk/b")
+
+
+def test_universe_alpaca_matches_dotted_tickers(tmp_path):
+    from canslim.pipeline.runs import match_store_symbols
+
+    keep, missing = match_store_symbols(["BRK.B", "AAA", "OLD1", "SPY"], ["BRK-B", "AAA", "ADRX", "SPY"],
+                                        index_symbols={"SPY"})
+    assert keep == {"BRK.B", "AAA", "SPY"} and missing == ["ADRX"]
+
+
+def test_universe_alpaca_loads_bars_from_first_alpaca_spy_date(env, monkeypatch):
+    tmp_path, syn = env
+    first, _ = _shrink_alpaca(tmp_path)
+    _no_network(monkeypatch)
+    _set(monkeypatch, sharadar_universe="alpaca")
+    seen = _capture(monkeypatch)
+    from canslim.pipeline import runs
+    with pytest.raises(Stop):
+        runs.run_backtest_with_report(name="x")                    # ohne Start: Vorlauf ab Alpaca-Beginn
+    assert seen["bars"]["SPY"].index[0] == first
+    assert all(b.index[0] >= first for b in seen["bars"].values())
+    assert seen["cfg"].start == seen["bars"]["SPY"].index[300]      # wie ein Alpaca-Lauf ohne Start
+
+
+def test_universe_all_keeps_full_history(env, monkeypatch):
+    tmp_path, syn = env
+    _shrink_alpaca(tmp_path)
+    _no_network(monkeypatch)
+    _set(monkeypatch)
+    seen = _capture(monkeypatch)
+    from canslim.pipeline import runs
+    with pytest.raises(Stop):
+        runs.run_backtest_with_report(name="x")
+    assert seen["bars"]["SPY"].index[0] == syn["SPY"].index[0]
+
+
+def test_market_alpaca_warns_when_store_ends_before_end(env, monkeypatch, caplog):
+    tmp_path, syn = env
+    _, last = _shrink_alpaca(tmp_path, drop=())
+    _no_network(monkeypatch)
+    _set(monkeypatch, market_source="alpaca")
+    with caplog.at_level("WARNING"):
+        _run(syn, "sh_warn")
+    meta = json.loads((tmp_path / "runs" / "sh_warn.summary.json").read_text())["meta"]
+    warn = meta["data_diag"]["warnings"]
+    assert len(warn) == 1 and str(last.date()) in warn[0]
+    assert any(str(last.date()) in r.getMessage() for r in caplog.records)
+
+
+def test_market_alpaca_no_warning_when_store_covers_end(env, monkeypatch):
+    tmp_path, syn = env
+    _no_network(monkeypatch)
+    _set(monkeypatch, market_source="alpaca")
+    _run(syn, "sh_nowarn")
+    meta = json.loads((tmp_path / "runs" / "sh_nowarn.summary.json").read_text())["meta"]
+    assert not meta["data_diag"].get("warnings")
 
 
 # ---------------------------------------------------------------- 2. Fundamentaldaten aus EDGAR
@@ -253,6 +357,9 @@ def test_unknown_switch_values_are_rejected(env, monkeypatch):
     with pytest.raises(SystemExit):
         _run(syn)
     _set(monkeypatch, sharadar_fundamentals="sf1", market_source="ibd")
+    with pytest.raises(SystemExit):
+        _run(syn)
+    _set(monkeypatch, market_source="universe", sharadar_universe="yes")
     with pytest.raises(SystemExit):
         _run(syn)
 
@@ -320,7 +427,7 @@ def test_switches_ignored_for_alpaca_source(env, monkeypatch):
     a = _capture(monkeypatch)
     with pytest.raises(Stop):
         _run(syn)
-    for k, v in {"sharadar_survivors_only": True, "sharadar_fundamentals": "edgar", "market_source": "alpaca"}.items():
+    for k, v in {"sharadar_universe": "alpaca", "sharadar_fundamentals": "edgar", "market_source": "alpaca"}.items():
         monkeypatch.setitem(P("implementation", "data"), k, v)
     b = _capture(monkeypatch)
     with pytest.raises(Stop):

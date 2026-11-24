@@ -12,7 +12,7 @@ from datetime import date, timedelta
 
 import pandas as pd
 
-from canslim.config import P, load_secrets, market_today
+from canslim.config import P, data_dir, load_secrets, market_today
 from canslim.data import store
 from canslim.data.prices import AlpacaPriceProvider, PriceProvider, SyntheticPriceProvider
 from canslim.data.sync import sync_bars
@@ -138,27 +138,60 @@ def data_source() -> str:
     return src
 
 
-DATA_DIAG_DEFAULTS = {"sharadar_survivors_only": False, "sharadar_fundamentals": "sf1", "market_source": "universe"}
+DATA_DIAG_DEFAULTS = {"sharadar_universe": "all", "sharadar_fundamentals": "sf1", "market_source": "universe"}
+DATA_DIAG_CHOICES = {"sharadar_universe": ("all", "survivors", "alpaca"), "sharadar_fundamentals": ("sf1", "edgar"),
+                     "market_source": ("universe", "alpaca")}
 
 
 def data_diag() -> dict:
     """Diagnose-Schalter für Sharadar-Läufe (C14, implementation.data; nur mit source: sharadar wirksam):
-    sharadar_survivors_only – nur heute noch gelistete Aktien (TICKERS isdelisted != "Y"), wie das Alpaca-Universum;
-    sharadar_fundamentals   – sf1 (Cache) | edgar (SEC EDGAR point-in-time + SEC-SIC aus data/sic.json, wie Alpaca;
-                              EDGAR ordnet Ticker -> CIK über die heutige SEC-Liste zu: delistete Ticker bleiben
-                              meist ohne Fundamentaldaten und ohne SIC);
-    market_source           – universe (Kurse des Laufs) | alpaca (Marktrichtung aus der Alpaca-Ablage data/bars)."""
-    d = {k: P("implementation", "data", k, default=v) for k, v in DATA_DIAG_DEFAULTS.items()}
-    out = {"sharadar_survivors_only": bool(d["sharadar_survivors_only"]),
-           "sharadar_fundamentals": str(d["sharadar_fundamentals"] or "sf1").lower(),
-           "market_source": str(d["market_source"] or "universe").lower()}
-    if out["sharadar_fundamentals"] not in ("sf1", "edgar"):
-        raise SystemExit(f"Unbekannte implementation.data.sharadar_fundamentals: {out['sharadar_fundamentals']} "
-                         "(erlaubt: sf1, edgar)")
-    if out["market_source"] not in ("universe", "alpaca"):
-        raise SystemExit(f"Unbekannte implementation.data.market_source: {out['market_source']} "
-                         "(erlaubt: universe, alpaca)")
+    sharadar_universe     – all (ganzer Cache inkl. delisteter) | survivors (nur heute gelistete, TICKERS
+                            isdelisted != "Y") | alpaca (nur Symbole, die auch in data/bars liegen, Kurse ab dem
+                            ersten Alpaca-SPY-Tag – Universum wie im Alpaca-Lauf);
+    sharadar_fundamentals – sf1 (Cache) | edgar (SEC EDGAR point-in-time + SEC-SIC aus data/sic.json, wie Alpaca;
+                            EDGAR ordnet Ticker -> CIK über die heutige SEC-Liste zu: delistete Ticker bleiben
+                            meist ohne Fundamentaldaten und ohne SIC);
+    market_source         – universe (Kurse des Laufs) | alpaca (Marktrichtung aus der Alpaca-Ablage data/bars)."""
+    out = {}
+    for k, default in DATA_DIAG_DEFAULTS.items():
+        v = str(P("implementation", "data", k, default=default) or default).lower()
+        if v not in DATA_DIAG_CHOICES[k]:
+            raise SystemExit(f"Unbekannte implementation.data.{k}: {v} (erlaubt: {', '.join(DATA_DIAG_CHOICES[k])})")
+        out[k] = v
     return out
+
+
+def same_symbol_key(sym: str) -> str:
+    """Vergleichsschlüssel für Ticker aus verschiedenen Quellen (BRK.B / BRK-B / BRK/B)."""
+    return str(sym).upper().replace("-", ".").replace("/", ".")
+
+
+def match_store_symbols(cache_syms, store_syms, index_symbols=()) -> tuple[set[str], list[str]]:
+    """Schnittmenge Cache ∩ Alpaca-Ablage über Dateinamen (C14 sharadar_universe: alpaca).
+    Gibt (Cache-Symbole, die geladen werden – inkl. Index-ETFs –, Alpaca-Symbole ohne Gegenstück im Cache)."""
+    idx = set(index_symbols)
+    by_key = {same_symbol_key(s): s for s in cache_syms}
+    keep = {s for s in cache_syms if s in idx}
+    missing = []
+    for s in sorted(store_syms):
+        if s in idx:
+            continue
+        hit = by_key.get(same_symbol_key(s))
+        if hit is None:
+            missing.append(s)
+        else:
+            keep.add(hit)
+    return keep, missing
+
+
+def alpaca_spy_range() -> tuple[pd.Timestamp, pd.Timestamp]:
+    """Erster und letzter SPY-Tag der Alpaca-Ablage data/bars (nur eine Spalte gelesen)."""
+    f = data_dir() / "bars" / "SPY.parquet"
+    if not f.exists():
+        raise SystemExit("Diagnose-Schalter mit alpaca brauchen die Alpaca-Ablage data/bars mit SPY "
+                         "('canslim history --start 2016-01-01').")
+    idx = pd.read_parquet(f, columns=["close"]).index
+    return pd.Timestamp(idx[0]), pd.Timestamp(idx[-1])
 
 
 def alpaca_direction_bars() -> dict[str, pd.DataFrame]:
@@ -202,7 +235,7 @@ def run_backtest_with_report(start: str | None = None, end: str | None = None, d
     weekdays = tuple(days[d.strip().lower()[:3]] for d in screen_days.split(","))
     source = "demo" if demo else data_source()
     diag = data_diag() if source == "sharadar" else None
-    dead: set[str] = set()                         # C14 sharadar_survivors_only: delistete Aktien weglassen
+    keep: set[str] | None = None                   # C14 sharadar_universe: nur diese Cache-Symbole (None = alle)
     if demo:
         bars = SyntheticPriceProvider(n_symbols=60, days=900).get_bars()
     elif source == "sharadar":
@@ -211,10 +244,23 @@ def run_backtest_with_report(start: str | None = None, end: str | None = None, d
         # survivorship-frei aus data/sharadar_cache (C12b), ohne SEC-/Alpaca-Zugriff; bei spätem Start nur die
         # Kurse ab Start − Vorlauf laden (wie der Live-Screen: LOOKBACK_DAYS × 1,5 Kalendertage)
         since = pd.Timestamp(start) - pd.Timedelta(days=LOOKBACK_DAYS * 1.5) if start else None
-        if diag["sharadar_survivors_only"]:
+        if diag["sharadar_universe"] == "survivors":
             dead = sharadar_cache.load_delisted()
-        bars = sharadar_cache.load_cache_bars(since=since, columns=BAR_COLUMNS, dtype="float32",
-                                              exclude=dead or None)
+            keep = {s for s in sharadar_cache.cache_symbols() if s not in dead}
+        elif diag["sharadar_universe"] == "alpaca":
+            # Universum wie im Alpaca-Lauf: Schnittmenge über Dateinamen (Alpaca-Kurse werden nicht geladen),
+            # Kurse erst ab dem ersten Alpaca-SPY-Tag (wie die Alpaca-Historie ab 2016)
+            idx_syms = P("implementation", "market", "index_symbols", default=["SPY", "QQQ", "DIA"]) or []
+            keep, missing = match_store_symbols(sharadar_cache.cache_symbols(),
+                                                [f.stem for f in (data_dir() / "bars").glob("*.parquet")],
+                                                index_symbols=idx_syms)
+            diag["alpaca_missing_in_cache"] = {"count": len(missing), "examples": missing[:20]}
+            if missing:
+                log.warning("sharadar_universe alpaca: %d Symbole aus data/bars fehlen im Sharadar-Cache "
+                            "(z. B. %s) – nicht nachgeladen", len(missing), ", ".join(missing[:20]))
+            first, _ = alpaca_spy_range()
+            since = max(since, first) if since is not None else first
+        bars = sharadar_cache.load_cache_bars(since=since, columns=BAR_COLUMNS, dtype="float32", symbols=keep)
     else:
         # float32: halber Speicher bei ~10 Jahren × einigen tausend Aktien (Kurse brauchen keine 15 Stellen);
         # nur die Spalten, die Indikatoren, Screen und Bericht brauchen (ohne trade_count, vwap)
@@ -244,8 +290,8 @@ def run_backtest_with_report(start: str | None = None, end: str | None = None, d
             cached = sharadar_cache.load_sic_map()
             sic_map = {s: cached[s] for s in sorted(bars) if s in cached and cached[s].get("sic")}
         exchanges = sharadar_cache.load_exchanges()
-        if dead:
-            exchanges = {s: e for s, e in exchanges.items() if s not in dead}
+        if keep is not None:
+            exchanges = {s: e for s, e in exchanges.items() if s in keep}
     else:
         fund = None if demo else make_fundamentals(frozen=True)   # SEC-Stand einfrieren: kein Neuladen je Lauf
     if demo:
@@ -258,15 +304,24 @@ def run_backtest_with_report(start: str | None = None, end: str | None = None, d
         sic_map = load_sic_map(sorted(bars), fund, refresh=False)
         if not sic_map:
             log.warning("Keine SIC-Codes – ohne Gruppen fehlt G-05 (MUST): höchstens Tier C, also keine Käufe.")
+    if source == "sharadar":
+        delisted = sharadar_cache.load_delisted()
+        if keep is not None:                       # C14: Delisting-Liste auf das gewählte Universum beschränken
+            delisted &= keep
     cfg = BacktestConfig(start=start_ts, end=end_ts, allow_missing_must=demo, screen_weekdays=weekdays,
                          close_delisted=source == "sharadar",
-                         delisted_symbols=frozenset(sharadar_cache.load_delisted() - dead)
-                         if source == "sharadar" else None)
+                         delisted_symbols=frozenset(delisted) if source == "sharadar" else None)
     if source == "alpaca":
         exchanges = store.load_exchanges()
     kw = {}
     if source == "sharadar" and diag["market_source"] == "alpaca":
         kw["direction_bars"] = alpaca_direction_bars()          # C14: Marktrichtung wie im Alpaca-Lauf
+        _, last = alpaca_spy_range()
+        if last < end_ts:
+            msg = (f"market_source alpaca: data/bars endet am {last.date()}, vor dem Ende {end_ts.date()} – "
+                   "danach gilt der letzte Marktzustand weiter")
+            log.warning(msg)
+            diag.setdefault("warnings", []).append(msg)
     res = run_backtest(bars, cfg, fund, exchanges=exchanges, sic_map=sic_map, **kw)
     meta = {"runtime_min": round((time.time() - t0) / 60, 1), "demo": demo, "overrides": overrides or [],
             "screen_days": screen_days,

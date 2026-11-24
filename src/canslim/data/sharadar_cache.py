@@ -281,16 +281,16 @@ def build_cache(src: Path | None = None, dest: Path | None = None, buckets: int 
 
 def load_cache_bars(since: pd.Timestamp | None = None, columns: list[str] | None = None,
                     dtype: str | None = None, dest: Path | None = None,
-                    exclude: set[str] | None = None) -> dict[str, pd.DataFrame]:
+                    symbols: set[str] | None = None) -> dict[str, pd.DataFrame]:
     """Wie store.load_all_bars, aber aus dem Sharadar-Cache und nur ab ``since`` (spart Speicher bei spätem
-    Start). Aktien, deren Kurse vor ``since`` enden, fallen weg; ``exclude`` wird gar nicht erst gelesen
-    (C14: delistete bei sharadar_survivors_only). Fehlt der Cache: SystemExit mit dem Befehl."""
+    Start). Aktien, deren Kurse vor ``since`` enden, fallen weg; ``symbols``: nur diese lesen (C14
+    sharadar_universe, None = alle). Fehlt der Cache: SystemExit mit dem Befehl."""
     d = Path(dest or cache_dir()) / "bars"
     if not (d / "SPY.parquet").exists():
         raise SystemExit(missing_cache_message(dest))
     out: dict[str, pd.DataFrame] = {}
     for f in sorted(d.glob("*.parquet")):
-        if exclude and f.stem in exclude:
+        if symbols is not None and f.stem not in symbols:
             continue
         df = pd.read_parquet(f)
         if since is not None:
@@ -301,6 +301,11 @@ def load_cache_bars(since: pd.Timestamp | None = None, columns: list[str] | None
             df = df[[c for c in columns if c in df.columns]]
         out[f.stem] = df.astype(dtype) if dtype else df
     return out
+
+
+def cache_symbols(dest: Path | None = None) -> list[str]:
+    """Alle Symbole mit Kursen im Cache (Dateinamen, ohne sie zu lesen)."""
+    return sorted(f.stem for f in (Path(dest or cache_dir()) / "bars").glob("*.parquet"))
 
 
 def load_exchanges(dest: Path | None = None) -> dict[str, str]:
