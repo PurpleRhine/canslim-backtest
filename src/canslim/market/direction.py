@@ -172,10 +172,42 @@ def exchange_volume(bars: dict[str, pd.DataFrame], exchanges: dict[str, str],
                     exclude: set[str] | None = None) -> dict[str, pd.Series]:
     """Gesamtvolumen je Börse: Summe der damals gehandelten Stückzahlen (volume_raw) aller Aktien der Ablage.
     Das Buch misst Distribution Days am Volumen der Börse (NYSE bzw. Nasdaq), nicht an einem ETF."""
+    return _sum_exchange_volume(bars.items(), exchanges, exclude)
+
+
+def exchange_volume_from_store(exchanges: dict[str, str], exclude: set[str] | None = None,
+                               bars_dir=None, dtype: str = "float32") -> dict[str, pd.Series]:
+    """Wie exchange_volume über alle Aktien einer Kursablage (Standard data/bars), aber Speicher sparend (C14):
+    jede Datei einzeln und nur die Volumenspalte lesen. Gleiche Reihenfolge (sortierte Dateien) und gleicher
+    Zwischentyp (float32 wie store.load_all_bars im Backtest) -> gleiches Ergebnis wie exchange_volume."""
+    from pathlib import Path
+
+    import pyarrow.parquet as pq
+
+    from canslim.config import data_dir
+
+    exclude = exclude or set()
+    d = Path(bars_dir) if bars_dir is not None else data_dir() / "bars"
+
+    def items():
+        for f in sorted(d.glob("*.parquet")):
+            sym = f.stem
+            if sym in exclude or not (exchanges.get(sym) or ""):
+                continue
+            names = pq.read_schema(f).names
+            col = "volume_raw" if "volume_raw" in names else "volume"
+            if col not in names:
+                continue
+            yield sym, pd.read_parquet(f, columns=[col]).astype(dtype)
+
+    return _sum_exchange_volume(items(), exchanges, exclude)
+
+
+def _sum_exchange_volume(items, exchanges: dict[str, str], exclude: set[str] | None) -> dict[str, pd.Series]:
     exclude = exclude or set()
     totals: dict[str, pd.Series] = {}
     counts: dict[str, int] = {}
-    for sym, b in bars.items():
+    for sym, b in items:
         ex = (exchanges.get(sym) or "").upper()
         if sym in exclude or not ex or b is None or b.empty:
             continue
@@ -190,10 +222,12 @@ def exchange_volume(bars: dict[str, pd.DataFrame], exchanges: dict[str, str],
     return out
 
 
-def direction_indexes(bars: dict[str, pd.DataFrame], exchanges: dict[str, str] | None = None) -> dict[str, pd.DataFrame]:
+def direction_indexes(bars: dict[str, pd.DataFrame], exchanges: dict[str, str] | None = None,
+                      volumes: dict[str, pd.Series] | None = None) -> dict[str, pd.DataFrame]:
     """Index-Kurse für die Marktrichtung (M2: implementation.market.direction_indexes) – mit dem Volumen der
     Börse statt des ETF-Volumens (M1: volume_source = exchange). Ohne Börsenzuordnung oder mit zu wenigen
-    Aktien je Börse bleibt es beim ETF-Volumen (z. B. Demo)."""
+    Aktien je Börse bleibt es beim ETF-Volumen (z. B. Demo). volumes: schon summiertes Börsenvolumen
+    (exchange_volume_from_store, C14); dann braucht ``bars`` nur die Index-ETFs."""
     cfg = P("implementation", "market", default={}) or {}
     idx = [s for s in cfg.get("direction_indexes", ["SPY", "QQQ"]) if s in bars]
     out = {s: bars[s] for s in idx}
@@ -201,7 +235,7 @@ def direction_indexes(bars: dict[str, pd.DataFrame], exchanges: dict[str, str] |
         return out
     mapping = cfg.get("index_volume_exchange", {"SPY": "NYSE", "QQQ": "NASDAQ"}) or {}
     all_idx = set(cfg.get("index_symbols", [])) | set(idx)
-    vols = exchange_volume(bars, exchanges, exclude=all_idx)
+    vols = volumes if volumes is not None else exchange_volume(bars, exchanges, exclude=all_idx)
     for s in idx:
         v = vols.get(str(mapping.get(s, "")).upper())
         if v is None or v.attrs.get("stocks", 0) < int(cfg.get("min_exchange_stocks", 50)):

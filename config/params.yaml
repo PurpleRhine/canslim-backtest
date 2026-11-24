@@ -238,6 +238,19 @@ implementation:
                           "Domestic Common Stock Secondary Class"]
     sharadar_exchanges: ["NYSE", "NASDAQ", "NYSEMKT"]   # wie Alpaca NYSE/NASDAQ/AMEX (NYSEMKT = früher AMEX)
     sharadar_delisted_exchanges: ["OTC"]   # delistete Firmen, die zuletzt außerbörslich gehandelt wurden (z. B. LEHMQ)
+    # Diagnose-Schalter (C14, Regelwerk §12.1), nur mit source: sharadar wirksam; Standard = bisheriges Verhalten
+    sharadar_universe: "all"               # all (ganzer Cache inkl. delisteter) | survivors: nur heute gelistete
+                                           # (TICKERS isdelisted != "Y") | alpaca: nur Symbole, die auch in data/bars
+                                           # liegen (Dateinamen, BRK.B = BRK-B), Kurse ab dem ersten Alpaca-SPY-Tag;
+                                           # gilt für Kurse, Börsen, SIC, Delisting-Liste; Index-ETFs bleiben. Rest-
+                                           # unterschied alpaca: heutiger Bestand von data/bars, ADRs/Ausländer fehlen
+                                           # im Cache (nur Domestic Common Stock) -> meta.data_diag.alpaca_missing_in_cache
+    sharadar_fundamentals: "sf1"           # sf1 (Cache) | edgar: SEC EDGAR + SEC-SIC wie ein Alpaca-Lauf (braucht
+                                           # SEC_USER_AGENT; delistete Ticker meist ohne Daten, heutige CIK-Liste;
+                                           # fehlende SIC-Codes werden von der SEC geholt und in data/sic.json geschrieben)
+    market_source: "universe"              # universe (Kurse des Laufs) | alpaca: Marktrichtung aus data/bars wie im
+                                           # Alpaca-Lauf (Börsenvolumen aus den Alpaca-Aktien, einzeln gelesen);
+                                           # endet data/bars vor dem Lauf-Ende: Warnung (Log + meta.data_diag.warnings)
   technicals:
     rs_lookback_days: 252
     rs_weights: [0.4, 0.2, 0.2, 0.2]       # Gewichtung der Quartale (jüngstes zuerst), IBD-ähnlich
