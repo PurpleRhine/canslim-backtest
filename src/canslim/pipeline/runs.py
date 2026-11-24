@@ -138,6 +138,48 @@ def data_source() -> str:
     return src
 
 
+DATA_DIAG_DEFAULTS = {"sharadar_survivors_only": False, "sharadar_fundamentals": "sf1", "market_source": "universe"}
+
+
+def data_diag() -> dict:
+    """Diagnose-Schalter für Sharadar-Läufe (C14, implementation.data; nur mit source: sharadar wirksam):
+    sharadar_survivors_only – nur heute noch gelistete Aktien (TICKERS isdelisted != "Y"), wie das Alpaca-Universum;
+    sharadar_fundamentals   – sf1 (Cache) | edgar (SEC EDGAR point-in-time + SEC-SIC aus data/sic.json, wie Alpaca;
+                              EDGAR ordnet Ticker -> CIK über die heutige SEC-Liste zu: delistete Ticker bleiben
+                              meist ohne Fundamentaldaten und ohne SIC);
+    market_source           – universe (Kurse des Laufs) | alpaca (Marktrichtung aus der Alpaca-Ablage data/bars)."""
+    d = {k: P("implementation", "data", k, default=v) for k, v in DATA_DIAG_DEFAULTS.items()}
+    out = {"sharadar_survivors_only": bool(d["sharadar_survivors_only"]),
+           "sharadar_fundamentals": str(d["sharadar_fundamentals"] or "sf1").lower(),
+           "market_source": str(d["market_source"] or "universe").lower()}
+    if out["sharadar_fundamentals"] not in ("sf1", "edgar"):
+        raise SystemExit(f"Unbekannte implementation.data.sharadar_fundamentals: {out['sharadar_fundamentals']} "
+                         "(erlaubt: sf1, edgar)")
+    if out["market_source"] not in ("universe", "alpaca"):
+        raise SystemExit(f"Unbekannte implementation.data.market_source: {out['market_source']} "
+                         "(erlaubt: universe, alpaca)")
+    return out
+
+
+def alpaca_direction_bars() -> dict[str, pd.DataFrame]:
+    """Marktindizes wie in einem Alpaca-Lauf (direction_indexes über data/bars mit store.load_exchanges()), aber
+    ohne alle Alpaca-Kurse gleichzeitig zu laden: Index-ETFs ganz, von den Aktien nur das Volumen, einzeln (C14)."""
+    from canslim.market.direction import exchange_volume_from_store
+
+    mk = P("implementation", "market", default={}) or {}
+    idx_syms = sorted(set(mk.get("index_symbols", [])) | set(mk.get("direction_indexes", ["SPY", "QQQ"])))
+    idx = store.load_all_bars(symbols=idx_syms, columns=BAR_COLUMNS, dtype="float32")
+    if "SPY" not in idx:
+        raise SystemExit("market_source: alpaca braucht die Alpaca-Ablage data/bars mit SPY "
+                         "('canslim history --start 2016-01-01').")
+    exchanges = store.load_exchanges()
+    vols = None
+    if exchanges and mk.get("volume_source", "exchange") == "exchange":
+        exclude = set(mk.get("index_symbols", [])) | {s for s in mk.get("direction_indexes", ["SPY", "QQQ"]) if s in idx}
+        vols = exchange_volume_from_store(exchanges, exclude=exclude)
+    return direction_indexes(idx, exchanges, volumes=vols)
+
+
 def run_backtest_with_report(start: str | None = None, end: str | None = None, demo: bool = False,
                              screen_days: str | None = None, name: str | None = None,
                              overrides: list[str] | None = None) -> dict:
@@ -159,6 +201,8 @@ def run_backtest_with_report(start: str | None = None, end: str | None = None, d
     days = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4}
     weekdays = tuple(days[d.strip().lower()[:3]] for d in screen_days.split(","))
     source = "demo" if demo else data_source()
+    diag = data_diag() if source == "sharadar" else None
+    dead: set[str] = set()                         # C14 sharadar_survivors_only: delistete Aktien weglassen
     if demo:
         bars = SyntheticPriceProvider(n_symbols=60, days=900).get_bars()
     elif source == "sharadar":
@@ -167,7 +211,10 @@ def run_backtest_with_report(start: str | None = None, end: str | None = None, d
         # survivorship-frei aus data/sharadar_cache (C12b), ohne SEC-/Alpaca-Zugriff; bei spätem Start nur die
         # Kurse ab Start − Vorlauf laden (wie der Live-Screen: LOOKBACK_DAYS × 1,5 Kalendertage)
         since = pd.Timestamp(start) - pd.Timedelta(days=LOOKBACK_DAYS * 1.5) if start else None
-        bars = sharadar_cache.load_cache_bars(since=since, columns=BAR_COLUMNS, dtype="float32")
+        if diag["sharadar_survivors_only"]:
+            dead = sharadar_cache.load_delisted()
+        bars = sharadar_cache.load_cache_bars(since=since, columns=BAR_COLUMNS, dtype="float32",
+                                              exclude=dead or None)
     else:
         # float32: halber Speicher bei ~10 Jahren × einigen tausend Aktien (Kurse brauchen keine 15 Stellen);
         # nur die Spalten, die Indikatoren, Screen und Bericht brauchen (ohne trade_count, vwap)
@@ -182,13 +229,23 @@ def run_backtest_with_report(start: str | None = None, end: str | None = None, d
         from canslim.data import sharadar_cache
         from canslim.pipeline.fundamentals_source import SharadarFundamentals
 
-        fpath = sharadar_cache.fundamentals_path()
-        if not fpath.exists():
-            raise SystemExit(sharadar_cache.missing_cache_message())
-        fund = SharadarFundamentals(fpath)
-        cached = sharadar_cache.load_sic_map()
-        sic_map = {s: cached[s] for s in sorted(bars) if s in cached and cached[s].get("sic")}
+        if diag["sharadar_fundamentals"] == "edgar":
+            # C14: wie ein Alpaca-Lauf (SEC EDGAR point-in-time, SIC aus data/sic.json, fehlende von der SEC)
+            fund = make_fundamentals(frozen=True)
+            if fund is None:
+                raise SystemExit("sharadar_fundamentals: edgar braucht SEC_USER_AGENT in .env "
+                                 "(sonst liefen alle C/A-Prüfungen ohne Daten).")
+            sic_map = load_sic_map(sorted(bars), fund, refresh=False)
+        else:
+            fpath = sharadar_cache.fundamentals_path()
+            if not fpath.exists():
+                raise SystemExit(sharadar_cache.missing_cache_message())
+            fund = SharadarFundamentals(fpath)
+            cached = sharadar_cache.load_sic_map()
+            sic_map = {s: cached[s] for s in sorted(bars) if s in cached and cached[s].get("sic")}
         exchanges = sharadar_cache.load_exchanges()
+        if dead:
+            exchanges = {s: e for s, e in exchanges.items() if s not in dead}
     else:
         fund = None if demo else make_fundamentals(frozen=True)   # SEC-Stand einfrieren: kein Neuladen je Lauf
     if demo:
@@ -203,18 +260,25 @@ def run_backtest_with_report(start: str | None = None, end: str | None = None, d
             log.warning("Keine SIC-Codes – ohne Gruppen fehlt G-05 (MUST): höchstens Tier C, also keine Käufe.")
     cfg = BacktestConfig(start=start_ts, end=end_ts, allow_missing_must=demo, screen_weekdays=weekdays,
                          close_delisted=source == "sharadar",
-                         delisted_symbols=frozenset(sharadar_cache.load_delisted()) if source == "sharadar" else None)
+                         delisted_symbols=frozenset(sharadar_cache.load_delisted() - dead)
+                         if source == "sharadar" else None)
     if source == "alpaca":
         exchanges = store.load_exchanges()
-    res = run_backtest(bars, cfg, fund, exchanges=exchanges, sic_map=sic_map)
+    kw = {}
+    if source == "sharadar" and diag["market_source"] == "alpaca":
+        kw["direction_bars"] = alpaca_direction_bars()          # C14: Marktrichtung wie im Alpaca-Lauf
+    res = run_backtest(bars, cfg, fund, exchanges=exchanges, sic_map=sic_map, **kw)
     meta = {"runtime_min": round((time.time() - t0) / 60, 1), "demo": demo, "overrides": overrides or [],
             "screen_days": screen_days,
             "fundamentals": "SEC EDGAR (point-in-time)" if fund is not None else "keine (Demo bzw. SEC_USER_AGENT fehlt)",
             "groups": f"SIC-Codes für {len(sic_map)} Aktien" if sic_map else "keine",
             "first_bar": str(spy[0].date()), "start": str(start_ts.date()), "end": str(end_ts.date())}
     if source == "sharadar":                     # Alpaca-Läufe: Metadaten unverändert
-        meta["fundamentals"] = "Sharadar SF1 ARQ/ARY (point-in-time, datekey)"
+        meta["fundamentals"] = ("SEC EDGAR (point-in-time; delistete Ticker meist ohne Daten)"
+                                if diag["sharadar_fundamentals"] == "edgar"
+                                else "Sharadar SF1 ARQ/ARY (point-in-time, datekey)")
         meta["data_source"] = "sharadar"
+        meta["data_diag"] = diag                 # C14: Diagnose-Schalter dieses Laufs
     md, summary = build_report(res, bars, cfg, meta)
     stem = store.runs_dir() / (name or f"backtest_{start_ts.date()}_{end_ts.date()}")
     save_backtest(stem, res, md, summary, meta)

@@ -192,8 +192,11 @@ def compact_screen(df: pd.DataFrame) -> pd.DataFrame:
 def run_backtest(bars: dict[str, pd.DataFrame], cfg: BacktestConfig,
                  fundamentals_fn: FundamentalsFn | None = None,
                  exchanges: dict[str, str] | None = None,
-                 sic_map: dict[str, dict] | None = None) -> BacktestResult:
-    """sic_map: Symbol -> {sic, name} für die Industriegruppen (G-02/G-05, A6); None -> G-Regeln nicht geprüft."""
+                 sic_map: dict[str, dict] | None = None,
+                 direction_bars: dict[str, pd.DataFrame] | None = None) -> BacktestResult:
+    """sic_map: Symbol -> {sic, name} für die Industriegruppen (G-02/G-05, A6); None -> G-Regeln nicht geprüft.
+    direction_bars: fertige Index-Kurse für die Marktrichtung (wie direction_indexes, C14 market_source: alpaca);
+    None -> wie bisher aus ``bars`` und ``exchanges``."""
     t0 = time.time()
     idx_syms = [s for s in cfg.index_symbols if s in bars]
     if not idx_syms:
@@ -204,7 +207,8 @@ def run_backtest(bars: dict[str, pd.DataFrame], cfg: BacktestConfig,
                     "'correction' und braucht erst einen FTD.", warmup, cfg.start.date())
     stocks = {s: b for s, b in bars.items() if s not in idx_syms}
     # M1/M2: wie live – S&P 500 und Nasdaq mit dem Börsenvolumen aus der Kursablage (ohne Börsen: ETF-Volumen)
-    market = compute_market_timeline(direction_indexes(bars, exchanges))
+    market = compute_market_timeline(direction_bars if direction_bars is not None
+                                     else direction_indexes(bars, exchanges))
     closes = pd.DataFrame({s: b["close"] for s, b in stocks.items()})
     if cfg.compact:
         closes = closes.astype("float32")
