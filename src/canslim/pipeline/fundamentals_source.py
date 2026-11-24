@@ -91,3 +91,64 @@ class EdgarFundamentals:
         if len(eps_q):
             res.metrics["last_quarter_end"] = eps_q.index[-1].date().isoformat()
         return res
+
+
+# Sharadar SF1 -> dieselben Kennzahlen wie aus EDGAR (TAG_CANDIDATES); Bestandsgrößen ohne Zeitraum
+SF1_METRICS = {"eps_diluted": "epsdil", "revenue": "revenue", "net_income": "netinc", "pretax_income": "ebt",
+               "equity": "equity"}
+SF1_INSTANT = {"equity"}
+SF1_PERIOD_DAYS = {"ARQ": 91, "ARY": 364}       # Länge für die Einordnung Quartal/Jahr (QUARTER_DAYS/YEAR_DAYS)
+
+
+def sf1_to_frame(rows: pd.DataFrame | None) -> pd.DataFrame:
+    """SF1-Zeilen (ARQ/ARY) einer Firma -> Tabelle wie edgar.facts_to_frame (metric, prio, start, end, days,
+    value, filed). end = reportperiod (Ende der Berichtsperiode), filed = datekey (ab wann bekannt)."""
+    if rows is None or rows.empty:
+        return pd.DataFrame()
+    days = rows["dimension"].map(SF1_PERIOD_DAYS)
+    rows, days = rows[days.notna()], days[days.notna()].astype("float64")
+    end = pd.to_datetime(rows["reportperiod"]).astype("datetime64[ns]")
+    filed = pd.to_datetime(rows["datekey"]).astype("datetime64[ns]")
+    parts = []
+    for metric, col in SF1_METRICS.items():
+        if col not in rows:
+            continue
+        instant = metric in SF1_INSTANT
+        start = (pd.Series(pd.NaT, index=rows.index, dtype="datetime64[ns]") if instant
+                 else end - pd.to_timedelta(days, unit="D"))
+        parts.append(pd.DataFrame({"metric": metric, "prio": 0, "start": start, "end": end,
+                                   "days": np.nan if instant else days, "value": rows[col].astype("float64"),
+                                   "filed": filed}))
+    df = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
+    if df.empty or not df["value"].notna().any():
+        return pd.DataFrame()
+    df = df[df["value"].notna()].copy()
+    df["days"] = df["days"].astype("float32")
+    df["metric"] = df["metric"].astype("category")
+    df["prio"] = df["prio"].astype("int8")
+    return df[["metric", "prio", "start", "end", "days", "value", "filed"]].reset_index(drop=True)
+
+
+class SharadarFundamentals(EdgarFundamentals):
+    """Wie EdgarFundamentals (gleiche Schnittstelle und Auswertung), Daten aus dem Sharadar-Cache
+    (data/sharadar_cache/fundamentals.parquet, SF1 ARQ/ARY). Point-in-time über datekey <= as_of; kein Netz."""
+
+    def __init__(self, path):
+        self.client = None                      # keine SEC-Dokumente (Claude-Review gibt es im Backtest nicht)
+        self._ciks: dict[str, int] = {}
+        df = pd.read_parquet(path)
+        self._rows = {str(t): g for t, g in df.groupby("ticker", sort=False)}
+        self._frames: dict[str, pd.DataFrame | None] = {}
+        self._filed: dict[str, np.ndarray] = {}
+        self._cache: dict[str, tuple[int, FundamentalResult | None]] = {}
+
+    def has_symbol(self, symbol: str) -> bool:
+        return symbol in self._rows
+
+    def cik(self, symbol: str) -> int | None:
+        return None
+
+    def frame(self, symbol: str) -> pd.DataFrame | None:
+        if symbol not in self._frames:
+            self._frames[symbol] = sf1_to_frame(self._rows.get(symbol)) if symbol in self._rows else None
+        return self._frames[symbol]

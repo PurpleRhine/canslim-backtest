@@ -1,6 +1,7 @@
 """Sharadar Core US Equities Bundle (Nasdaq Data Link) laden und stichprobenartig prüfen (Aufgabe C12a).
 
-Noch **nicht** in Backtest oder Screening eingebunden (das ist C12b).
+Den Backtest bindet C12b an: `canslim sharadar build-cache` (data/sharadar_cache.py) übersetzt die Tabellen,
+`implementation.data.source: sharadar` wählt sie. Das Screening (live) nutzt weiter Alpaca/EDGAR.
 
 Lizenz (Personal Use): Rohdaten nur unter ``data/sharadar/`` ablegen, nie ins Repo, nie veröffentlichen und nie
 einzelne Kurse ausgeben – Logs und Bericht enthalten nur Zählungen und Zeiträume. Der API-Schlüssel kommt aus
@@ -34,7 +35,7 @@ log = logging.getLogger(__name__)
 
 API_BASE = "https://data.nasdaq.com/api/v3/datatables/SHARADAR"
 ENV_KEY = "NASDAQ_DATA_LINK_API_KEY"
-DEFAULT_TABLES = ("TICKERS", "SEP", "SF1", "ACTIONS")
+DEFAULT_TABLES = ("TICKERS", "SEP", "SF1", "ACTIONS", "SFP")   # SFP: Index-ETFs SPY/QQQ/DIA (C12b)
 SF3_TABLE = "SF3"                    # Institutionen – sehr groß, nur per Option (SF2 = Insider: über --tables)
 
 # Spalten, die als Datum gespeichert werden (Sharadar-Bezeichnungen)

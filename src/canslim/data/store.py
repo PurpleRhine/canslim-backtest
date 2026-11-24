@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import date
 from pathlib import Path
 
@@ -62,7 +63,7 @@ def load_exchanges() -> dict[str, str]:
 def save_sic_map(sic_map: dict[str, dict]) -> None:
     """Symbol -> {sic, name, fetched}; SIC-Codes der SEC für die Industriegruppen (screen/groups.py)."""
     f = data_dir() / "sic.json"
-    tmp = f.with_suffix(".tmp")
+    tmp = f.with_name(f"sic.{os.getpid()}.tmp")      # eindeutig: parallele Backtests (run_jobs) kollidieren nicht
     tmp.write_text(json.dumps(sic_map, indent=0, sort_keys=True))
     tmp.replace(f)
 

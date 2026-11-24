@@ -77,6 +77,15 @@ class BacktestConfig:
     min_tier: tuple[str, ...] = ("A", "B")
     allow_missing_must: bool = False             # True nur für Demo-Läufe ohne Fundamentaldaten
     compact: bool = True                         # Indikatoren als float32 (halber Speicher bei langen Läufen)
+    # Delisting (C12b): gehaltene Position am letzten Schlusskurs schließen (Grund DELIST), sobald ein Handelstag
+    # ohne Kurs kommt und danach keine Kurse mehr folgen. Nur mit source: sharadar (Alpaca: bisheriges Verhalten,
+    # die Position bliebe eingefroren zum letzten Kurs bewertet)
+    close_delisted: bool = False
+    # nur diese Symbole gelten als delistet (Sharadar TICKERS isdelisted == "Y"); None = jede endende Kursreihe
+    delisted_symbols: frozenset | None = None
+
+
+DELIST_REASON = "DELIST"
 
 
 @dataclass
@@ -246,6 +255,11 @@ def run_backtest(bars: dict[str, pd.DataFrame], cfg: BacktestConfig,
 
     for d in dates:
         sim.open_day(d, lambda s: bar(s, d))                              # Orders vom Vorabend
+        if cfg.close_delisted:
+            for s in [s for s in sim.held if s in ind and len(ind[s]) and ind[s].index[-1] < d
+                      and (cfg.delisted_symbols is None or s in cfg.delisted_symbols)]:
+                sim.force_close(s, d, float(ind[s]["close"].iloc[-1]), DELIST_REASON)
+                pf.pending_sells[s] = DELIST_REASON                       # Grund im Journal (reconcile)
         sim.mark({s: float(ind[s].at[d, "close"]) for s in sim.held if s in ind and d in ind[s].index})
         equity_curve[d], cash_curve[d], pos_curve[d] = sim.equity(), sim.cash(), len(sim.held)
         state = market.state_on(d).value
