@@ -48,6 +48,7 @@ CA_CHECKS = ("C-02", "A-01", "A-05")
 SF1_COL = {"eps_diluted": "epsdil", "revenue": "revenue"}
 WEEKDAYS = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4}
 REPORT_NAME = "sharadar_fundcheck"            # sharadar_* veröffentlicht das Push-Skript nur als .report.md/.summary.json
+WINNER_CAUSE = {"split": "Split-Faktor", "sign": "Vorzeichen", "scale": "Einheitenfaktor"}   # Gewinner-Probe
 CAUSE_LABEL = {"sign": "Vorzeichen", "scale": "Faktor 1000/1e6", "split": "Split-Faktor", None: "anderer Wert"}
 DATE_BUCKETS = ("0", "1-5", "6-30", ">30", "negativ")
 REL_BUCKETS = ("≤ 5 %", "5–20 %", "20–100 %", "> 100 %")
@@ -112,9 +113,11 @@ def _empty(frame) -> bool:
 
 
 def _series(frame, metric: str, as_of=None) -> pd.DataFrame:
-    if _empty(frame):
-        return pd.DataFrame(columns=["value", "known_since", "derived"])
-    return quarterly_series(frame, metric, as_of)
+    out = None if _empty(frame) else quarterly_series(frame, metric, as_of)
+    if out is None or out.empty:                  # leere Tabelle mit Datumsindex (Vergleiche mit Stichtagen)
+        return pd.DataFrame({"value": pd.Series(dtype=float), "known_since": pd.Series(dtype="datetime64[ns]"),
+                             "derived": pd.Series(dtype=bool)}, index=pd.DatetimeIndex([], name="end"))
+    return out
 
 
 def sample_symbols(symbols: list[str], n: int | None) -> list[str]:
@@ -123,6 +126,19 @@ def sample_symbols(symbols: list[str], n: int | None) -> list[str]:
         return list(symbols)
     idx = np.linspace(0, len(symbols) - 1, n).round().astype(int)
     return [symbols[i] for i in dict.fromkeys(idx)]
+
+
+def _needs_fetch(edgar, sym: str) -> bool:
+    """True, wenn EDGAR die Firma gleich neu von der SEC laden muss (weder facts_<cik>.json.gz noch .none im
+    Cache) – dann weicht der Datenstand vom eingefrorenen Backtest-Cache ab."""
+    cache = getattr(getattr(edgar, "client", None), "cache_dir", None)
+    if cache is None or sym in getattr(edgar, "_frames", {}):
+        return False
+    cik = edgar.cik(sym)
+    if cik is None:
+        return False
+    cache = Path(cache)
+    return not ((cache / f"facts_{cik}.json.gz").exists() or (cache / f"facts_{cik}.none").exists())
 
 
 def _release(src, sym: str) -> None:
@@ -156,10 +172,10 @@ def _first_reported(frame, metric: str, lo: pd.Timestamp, hi: pd.Timestamp) -> d
 def _sf1_quarter_rows(raw: pd.DataFrame | None) -> pd.DataFrame:
     """ARQ-Zeilen je reportperiod: Anzahl Zeilen, erstes datekey, Werte unterschiedlich?"""
     if raw is None or raw.empty:
-        return pd.DataFrame(columns=["rows", "first_datekey", "values_differ"])
+        return pd.DataFrame(columns=["rows", "first_datekey", "values_differ"], index=pd.DatetimeIndex([]))
     q = raw[raw["dimension"] == "ARQ"]
     if q.empty:
-        return pd.DataFrame(columns=["rows", "first_datekey", "values_differ"])
+        return pd.DataFrame(columns=["rows", "first_datekey", "values_differ"], index=pd.DatetimeIndex([]))
     rp = pd.to_datetime(q["reportperiod"])
     cols = [c for c in SF1_COL.values() if c in q.columns]
     g = q.assign(_rp=rp, _dk=pd.to_datetime(q["datekey"])).groupby("_rp")
@@ -173,7 +189,9 @@ def compare_quarters(e_frame, sf1_raw, sf1_frame, lo: pd.Timestamp, hi: pd.Times
     """Je Kennzahl × Quartalsende ein Datensatz: kind (quarter | q4_derived), status (match | deviation |
     edgar_only | sf1_only), rel_dev (SF1 vs. EDGAR-Erstmeldung), date_diff (SF1 erstes datekey − EDGAR erstes
     Einreichungsdatum, Tage), cause, sf1_rows (ARQ-Zeilen des Quartals), edgar_changed/edgar_change_cause (EDGAR-
-    Endstand ≠ Erstmeldung). Bleibt im Speicher des Aufrufers (nur Aggregate gehen in den Bericht)."""
+    Endstand ≠ Erstmeldung), sf1_changed/sf1_change_cause (SF1-Endstand ≠ SF1-Erstmeldung). Verglichen wird
+    Erstmeldung gegen Erstmeldung (beide as reported, wie zum Zeitpunkt des Bekanntwerdens). Bleibt im Speicher
+    des Aufrufers (nur Aggregate gehen in den Bericht)."""
     lo, hi = pd.Timestamp(lo), pd.Timestamp(hi)
     sq = _sf1_quarter_rows(sf1_raw)
     recs = []
@@ -183,6 +201,7 @@ def compare_quarters(e_frame, sf1_raw, sf1_frame, lo: pd.Timestamp, hi: pd.Times
         e_first = _first_reported(e_frame, metric, lo, hi)
         s_now = _series(sf1_frame, metric)
         s_now = s_now[(s_now.index >= lo) & (s_now.index <= hi)]
+        s_first = _first_reported(sf1_frame, metric, lo, hi)
         e_years = annual_series(e_frame, metric)["value"] if not _empty(e_frame) else pd.Series(dtype=float)
         s_ends = s_now.index.to_numpy()
         used: set = set()
@@ -192,7 +211,7 @@ def compare_quarters(e_frame, sf1_raw, sf1_frame, lo: pd.Timestamp, hi: pd.Times
             e_val = e_first.get(end, row["value"])
             rec = {"metric": metric, "end": end, "kind": kind, "status": "edgar_only", "rel_dev": np.nan,
                    "date_diff": np.nan, "cause": None, "sf1_rows": 0, "edgar_changed": False,
-                   "edgar_change_cause": None}
+                   "edgar_change_cause": None, "sf1_changed": False, "sf1_change_cause": None}
             if not _close(row["value"], e_val, metric):
                 rec["edgar_changed"] = True
                 rec["edgar_change_cause"] = ratio_cause(row["value"], e_val, metric) or "restatement"
@@ -202,7 +221,7 @@ def compare_quarters(e_frame, sf1_raw, sf1_frame, lo: pd.Timestamp, hi: pd.Times
                 k = int(np.argmin(diff))
                 if diff[k] <= tol and k not in used:
                     j = k
-                elif diff[k] <= np.timedelta64(SHIFT_MAX_DAYS, "D"):
+                elif _shifted(diff):
                     rec["cause"] = "Periodenende verschoben"
             if j is None:
                 rec["cause"] = rec["cause"] or "SF1 ohne dieses Quartal"
@@ -210,7 +229,11 @@ def compare_quarters(e_frame, sf1_raw, sf1_frame, lo: pd.Timestamp, hi: pd.Times
                 continue
             used.add(j)
             s_end = pd.Timestamp(s_ends[j])
-            s_val = s_now["value"].iloc[j]
+            s_last = s_now["value"].iloc[j]
+            s_val = s_first.get(s_end, s_last)                         # SF1-Erstmeldung
+            if not _close(s_last, s_val, metric):
+                rec["sf1_changed"] = True
+                rec["sf1_change_cause"] = ratio_cause(s_last, s_val, metric) or "restatement"
             if s_end in sq.index:
                 rec["sf1_rows"] = int(sq.at[s_end, "rows"])
                 first_dk = sq.at[s_end, "first_datekey"]
@@ -228,15 +251,24 @@ def compare_quarters(e_frame, sf1_raw, sf1_frame, lo: pd.Timestamp, hi: pd.Times
             if k in used:
                 continue
             end = pd.Timestamp(end)
-            near = e_now.index[(abs(e_now.index - end) <= pd.Timedelta(days=SHIFT_MAX_DAYS))] if len(e_now) else []
+            shifted = bool(len(e_now)) and _shifted(np.abs(e_now.index.to_numpy() - np.datetime64(end)))
             recs.append({"metric": metric, "end": end, "kind": "quarter", "status": "sf1_only", "rel_dev": np.nan,
                          "date_diff": np.nan,
-                         "cause": "Periodenende verschoben" if len(near) else "EDGAR ohne dieses Quartal",
+                         "cause": "Periodenende verschoben" if shifted else "EDGAR ohne dieses Quartal",
                          "sf1_rows": int(sq.at[end, "rows"]) if end in sq.index else 0,
-                         "edgar_changed": False, "edgar_change_cause": None})
+                         "edgar_changed": False, "edgar_change_cause": None,
+                         "sf1_changed": False, "sf1_change_cause": None})
     cols = ["metric", "end", "kind", "status", "rel_dev", "date_diff", "cause", "sf1_rows", "edgar_changed",
-            "edgar_change_cause"]
+            "edgar_change_cause", "sf1_changed", "sf1_change_cause"]
     return pd.DataFrame(recs, columns=cols)
+
+
+def _shifted(diff: np.ndarray) -> bool:
+    """Nächstes Quartalsende der anderen Quelle 11–46 Tage entfernt (nicht näher): Periodenende verschoben."""
+    if not len(diff):
+        return False
+    d = np.min(diff)
+    return bool(np.timedelta64(END_TOL_DAYS, "D") < d <= np.timedelta64(SHIFT_MAX_DAYS, "D"))
 
 
 def _deviation_cause(metric, kind, end, s_val, e_first, e_now, e_years: pd.Series, bank: bool) -> str:
@@ -358,6 +390,9 @@ class Accumulator:
         self.q_cause = {m: Counter() for m in METRICS}
         self.q_changed = {m: Counter() for m in METRICS}
         self.q_vs_now = {m: Counter() for m in METRICS}
+        self.q_sf1_changed = {m: Counter() for m in METRICS}
+        self.fwd_delisted = Counter()               # Fenster über das Kursende einer delisteten Aktie: letzter Kurs
+        self.fwd_beyond = Counter()                 # Fenster über das Datenende hinaus: weggelassen
         self.multi = Counter()
         self.checks = {k: Counter() for k in CA_CHECKS + ("C", "A", "CA")}
         self.cross = {k: Counter() for k in ("C", "A", "CA")}
@@ -384,6 +419,8 @@ class Accumulator:
                 self.q_rel[r.metric][r.kind][_rel_bucket(r.rel_dev)] += 1
             if r.status != "match" and r.cause:
                 self.q_cause[r.metric][r.cause] += 1
+            if r.sf1_changed:
+                self.q_sf1_changed[r.metric][r.sf1_change_cause] += 1
             if r.edgar_changed:
                 self.q_changed[r.metric][r.edgar_change_cause] += 1
                 if r.status in ("match", "deviation"):
@@ -418,6 +455,7 @@ class Accumulator:
             quarters[m]["causes"] = dict(self.q_cause[m].most_common())
             quarters[m]["edgar_changed_later"] = dict(self.q_changed[m].most_common())
             quarters[m]["edgar_changed_vs_sf1"] = dict(self.q_vs_now[m])
+            quarters[m]["sf1_changed_later"] = dict(self.q_sf1_changed[m].most_common())
         quarters["sf1_multi_row_quarters"] = self.multi["quarters"]
         quarters["sf1_multi_row_values_differ"] = self.multi["values_differ"]
         states = ("pass", "fail", "missing")
@@ -433,7 +471,9 @@ class Accumulator:
                   "checks": {k: dict(c) for k, c in self.checks.items()},
                   "crosstab_C": cross["C"], "crosstab_A": cross["A"], "crosstab_CA": cross["CA"],
                   "reasons": {k: dict(c.most_common()) for k, c in self.reasons.items()},
-                  "forward_returns": rets}
+                  "forward_returns": rets,
+                  "forward_delisted_last_price": {str(h): self.fwd_delisted[h] for h in HORIZONS},
+                  "forward_beyond_data_end": {str(h): self.fwd_beyond[h] for h in HORIZONS}}
         winners = {"trades": self.winner_trades, "rows": len(self.winners), "sf1_fails": dict(self.winner_fails),
                    "edgar_vs_sf1_CA": {f"{a}/{b}": n for (a, b), n in self.winner_ca.items()}}
         return {"quarters": quarters, "screen": screen, "winners": winners}
@@ -466,8 +506,26 @@ def _universe(bars: pd.DataFrame, exchange: str | None, use_filter: bool) -> np.
     return universe_mask(add_indicators(bars), exchange)
 
 
+def _forward(close: np.ndarray, p: int, delisted: bool, acc: Accumulator, counted: bool) -> dict[int, float]:
+    """Folge-Renditen ab Index p. Delistete Aktie: Fenster über ihr Kursende hinaus mit dem letzten Kurs bewerten
+    (sonst fehlten gerade die Verlierer); andere: Fenster über das Datenende hinaus weglassen und zählen."""
+    out: dict[int, float] = {}
+    if close[p] <= 0:
+        return out
+    for h in HORIZONS:
+        if p + h < len(close):
+            out[h] = (close[p + h] / close[p] - 1) * 100
+        elif delisted:
+            out[h] = (close[-1] / close[p] - 1) * 100
+            if counted:
+                acc.fwd_delisted[h] += 1
+        elif counted:
+            acc.fwd_beyond[h] += 1
+    return out
+
+
 def _screen_symbol(acc: Accumulator, sym: str, edgar, sf1, bars: pd.DataFrame, dates: list[pd.Timestamp],
-                   exchange: str | None, use_filter: bool) -> None:
+                   exchange: str | None, use_filter: bool, delisted: bool = False) -> None:
     bars = bars.sort_index()
     mask = _universe(bars, exchange, use_filter)
     idx = bars.index.to_numpy()
@@ -486,8 +544,7 @@ def _screen_symbol(acc: Accumulator, sym: str, edgar, sf1, bars: pd.DataFrame, d
         else:
             out = _outcome(re, rs, e_frame, s_frame, d)
             prev = (re, rs, out)
-        fwd = {h: (close[p + h] / close[p] - 1) * 100 for h in HORIZONS if p + h < len(close) and close[p] > 0}
-        acc.add_screen(out, fwd)
+        acc.add_screen(out, _forward(close, p, delisted, acc, counted=out["group"] is not None))
     acc.screened += int(seen)
 
 
@@ -504,13 +561,8 @@ def _feature_value(s_val, e_val, metric) -> str:
     # SF1-Wert zurückrechnen (Lizenz)
     direction = "höher" if s_val > e_val else "niedriger"
     cause = ratio_cause(s_val, e_val, metric)
-    if cause == "split":
-        r = abs(s_val / e_val)
-        r = r if r >= 1 else 1 / r
-        f = min(SPLIT_FACTORS, key=lambda x: abs(r / x - 1))
-        return f"abweichend ({direction}, Split-Faktor {f:g})".replace("1.5", "1,5")
-    if cause in ("sign", "scale"):
-        return f"abweichend ({direction}, {CAUSE_LABEL[cause]})"
+    if cause in ("split", "sign", "scale"):        # ohne Faktor: sonst wäre der SF1-Wert zurückrechenbar
+        return f"abweichend ({direction}, {WINNER_CAUSE[cause]})"
     rel = abs(s_val - e_val) / abs(e_val) if e_val else np.inf
     cls = "< 5 %" if rel < 0.05 else "5–25 %" if rel < 0.25 else "25–100 %" if rel <= 1 else "> 100 %"
     return f"abweichend ({direction}, {cls})"
@@ -561,7 +613,9 @@ def _winner_row(sym, d, ret, edgar, sf1, sq) -> tuple[dict, str, str, list[str]]
             near = sq[abs(sq.index - end) <= pd.Timedelta(days=END_TOL_DAYS)] if len(sq) else sq
             dk = near["first_datekey"].iloc[0] if len(near) else s_cur["known_since"]
             n = int((pd.Timestamp(dk) - pd.Timestamp(eps_e["known_since"].iloc[-1])).days)
-            row["SF1 datekey"] = "datekey gleich" if n == 0 else f"datekey {'+' if n > 0 else '−'}{abs(n)} Tage"
+            row["SF1 datekey"] = ("datekey gleich" if n == 0 else "datekey früher" if n < 0 else
+                                  "datekey +1–5 Tage" if n <= 5 else "datekey +6–30 Tage" if n <= 30
+                                  else "datekey > +30 Tage")
         else:
             row["SF1 datekey"] = "fehlt"
     return row, e_ca, s_ca, fails
@@ -611,8 +665,9 @@ def _winner_probe(acc: Accumulator, trades: pd.DataFrame, edgar, sf1, trading_da
 def run_compare(edgar, sf1, symbols: Iterable[str], screen_dates: list, bars_fn: Callable[[str], pd.DataFrame | None],
                 *, start, end, quarters_from=None, quarters_to=None, trades: pd.DataFrame | None = None,
                 sic: dict | None = None, exchanges: dict | None = None, trading_days=None,
-                universe_filter: bool = True) -> tuple[str, dict]:
-    """Vergleicht beide Quellen Aktie für Aktie. Gibt (Markdown-Bericht, summary) zurück – nur Aggregate."""
+                universe_filter: bool = True, delisted: set[str] | None = None) -> tuple[str, dict]:
+    """Vergleicht beide Quellen Aktie für Aktie. Gibt (Markdown-Bericht, summary) zurück – nur Aggregate.
+    delisted: Ticker, die laut Sharadar delistet sind (Folge-Renditen dann bis zum letzten Kurs)."""
     t0 = time.time()
     start, end = pd.Timestamp(start), pd.Timestamp(end)
     q_lo = pd.Timestamp(quarters_from) if quarters_from is not None else start - pd.DateOffset(years=2)
@@ -622,19 +677,28 @@ def run_compare(edgar, sf1, symbols: Iterable[str], screen_dates: list, bars_fn:
     acc = Accumulator()
     symbols = list(symbols)
     rows_by = getattr(sf1, "_rows", {})
+    delisted = delisted or set()
+    counts: Counter = Counter()
     for i, sym in enumerate(symbols, 1):
         try:
+            if _needs_fetch(edgar, sym):
+                counts["edgar_fetched"] += 1
+            e_frame = edgar.frame(sym)
+            if _empty(e_frame):
+                counts["edgar_missing"] += 1
             raw = rows_by.get(sym)
             code = str((sic.get(sym) or {}).get("sic") or "")
             bank = code.isdigit() and 6000 <= int(code) < 6800
-            q = compare_quarters(edgar.frame(sym), raw, sf1.frame(sym), q_lo, q_hi, bank=bank)
+            q = compare_quarters(e_frame, raw, sf1.frame(sym), q_lo, q_hi, bank=bank)
             sq = _sf1_quarter_rows(raw)
             sq = sq[(sq.index >= q_lo) & (sq.index <= q_hi)]
             acc.add_quarters(q, (int((sq["rows"] > 1).sum()), int((sq["rows"] > 1).mul(sq["values_differ"]).sum())))
             bars = bars_fn(sym)
             if bars is not None and not bars.empty and dates:
-                _screen_symbol(acc, sym, edgar, sf1, bars, dates, exchanges.get(sym), universe_filter)
+                _screen_symbol(acc, sym, edgar, sf1, bars, dates, exchanges.get(sym), universe_filter,
+                               delisted=sym in delisted)
         except Exception:  # noqa: BLE001 – eine Aktie darf den Abgleich nicht stoppen
+            counts["symbols_failed"] += 1
             log.warning("Abgleich %s fehlgeschlagen", sym, exc_info=True)
         finally:
             _release(edgar, sym)
@@ -647,6 +711,8 @@ def run_compare(edgar, sf1, symbols: Iterable[str], screen_dates: list, bars_fn:
     summary["meta"] = {"start": start.date().isoformat(), "end": end.date().isoformat(),
                        "quarters_from": q_lo.date().isoformat(), "quarters_to": q_hi.date().isoformat(),
                        "symbols": len(symbols), "screen_dates": len(dates), "universe_filter": universe_filter,
+                       "symbols_failed": counts["symbols_failed"], "edgar_missing": counts["edgar_missing"],
+                       "edgar_fetched": counts["edgar_fetched"], "delisted": len(set(symbols) & delisted),
                        "seconds": round(time.time() - t0, 1),
                        "peak_rss_mb": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 0)}
     summary["assessment"] = assess(summary)
@@ -701,12 +767,16 @@ def render(s: dict, winners: list[dict]) -> str:
          f"({m['screen_dates']} Screen-Tage) · Quartale {m['quarters_from']} – {m['quarters_to']} · "
          f"{m['symbols']:,} Aktien (in beiden Quellen) · Universumsfilter {'an' if m['universe_filter'] else 'aus'} · "
          f"Laufzeit {m['seconds']:.0f} s, Speicher-Spitze {m['peak_rss_mb']:.0f} MB.", "",
+         f"Aktien fehlgeschlagen (Ausnahme, übersprungen): {m.get('symbols_failed', 0):,} · ohne EDGAR-Daten: "
+         f"{m.get('edgar_missing', 0):,} · EDGAR neu von der SEC geladen (nicht im eingefrorenen Cache): "
+         f"{m.get('edgar_fetched', 0):,} · delistet laut Sharadar: {m.get('delisted', 0):,}.", "",
          "Lizenz: nur Zusammenfassungen, keine SF1-Einzelwerte. EDGAR-Werte (öffentliche SEC-Daten) nur in der "
          "Gewinner-Probe. Übereinstimmend = |Δ| ≤ 1 % relativ oder bei EPS ≤ 0,01 $.", "",
          "## 1. Quartalsebene", "",
-         "SF1 = Wert, den die Pipeline aus `sf1_to_frame` sieht (ARQ, bei mehreren Zeilen die zuletzt "
-         "eingereichte); EDGAR = **Erstmeldung** des Quartals (as reported, wie SF1 ARQ). Datum = SF1 erstes "
-         "`datekey` − EDGAR erstes Einreichungsdatum.", ""]
+         "Verglichen wird **Erstmeldung gegen Erstmeldung**: SF1 = Wert beim ersten `datekey` des Quartals (aus "
+         "`sf1_to_frame`, wie die Pipeline ihn damals sah), EDGAR = Wert beim ersten Einreichungsdatum. Spätere "
+         "Änderungen beider Quellen werden getrennt gezählt. Datum = SF1 erstes `datekey` − EDGAR erstes "
+         "Einreichungsdatum.", ""]
     for metric, title in (("eps_diluted", "EPS diluted"), ("revenue", "Umsatz")):
         q = s["quarters"][metric]
         rows = []
@@ -732,6 +802,9 @@ def render(s: dict, winners: list[dict]) -> str:
                   + ", ".join(f"{k}: {v:,}" for k, v in q["edgar_changed_later"].items())
                   + (" · davon " + ", ".join(f"{k}: {v:,}" for k, v in q["edgar_changed_vs_sf1"].items())
                      if q["edgar_changed_vs_sf1"] else ""), ""]
+        if q["sf1_changed_later"]:
+            L += ["SF1 korrigiert später (SF1-Endstand ≠ SF1-Erstmeldung, z. B. weitere ARQ-Zeile): "
+                  + ", ".join(f"{k}: {v:,}" for k, v in q["sf1_changed_later"].items()), ""]
     L += [f"SF1 ARQ mit mehreren Zeilen für dasselbe Quartal: {s['quarters']['sf1_multi_row_quarters']:,} "
           f"(davon mit unterschiedlichen Werten {s['quarters']['sf1_multi_row_values_differ']:,}). "
           "`sf1_to_frame` übernimmt alle Zeilen; `_pick_per_period` nimmt je Stichtag den zuletzt eingereichten Wert "
@@ -765,6 +838,10 @@ def render(s: dict, winners: list[dict]) -> str:
         rows.append([g] + [f"{v['mean']:+.1f} / {v['median']:+.1f} / {v['n']:,}" if v["n"] else "– / – / 0"
                            for v in hs.values()])
     L += _table(["Gruppe"] + [f"{h} Tage (Ø / Median / n)" for h in HORIZONS], rows) + [""]
+    dl, bd = sc["forward_delisted_last_price"], sc["forward_beyond_data_end"]
+    L += ["Delistete Aktien: Fenster über ihr Kursende hinaus mit dem letzten Kurs bewertet ("
+          + ", ".join(f"{h} T: {dl[str(h)]:,}" for h in HORIZONS) + "); Fenster über das Datenende hinaus "
+          "weggelassen (" + ", ".join(f"{h} T: {bd[str(h)]:,}" for h in HORIZONS) + ").", ""]
 
     w = s["winners"]
     L += ["## 3. Gewinner-Probe", ""]
@@ -837,7 +914,7 @@ def compare_fundamentals(start: str = "2017-03-14", end: str = "2025-10-31", scr
     text, summary = run_compare(edgar, sf1, cand, dates, bars_fn, start=start_ts, end=end_ts,
                                 quarters_from=start_ts - pd.DateOffset(years=2), quarters_to=end_ts, trades=trades,
                                 sic=sc.load_sic_map(), exchanges=sc.load_exchanges(), trading_days=trading_days,
-                                universe_filter=universe_filter)
+                                universe_filter=universe_filter, delisted=sc.load_delisted())
     summary["meta"].update({"screen_days": screen_days, "max_symbols": max_symbols,
                             "trades": Path(trades_path).name if trades_path else None})
     report_path = Path(report_path or config.data_dir() / "runs" / f"{REPORT_NAME}.report.md")

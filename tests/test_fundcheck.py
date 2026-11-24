@@ -261,11 +261,11 @@ def test_universe_filter_excludes_cheap_stock(sources):
 # ------------------------------------------------------------------ Gewinner-Probe, Lizenz
 
 def _trades():
-    return pd.DataFrame({"symbol": ["BBB", "AAA", "ZZZ"],
-                         "entry_date": pd.to_datetime(["2018-12-04", "2018-12-04", "2019-01-08"]),
-                         "exit_date": pd.to_datetime(["2019-03-01", "2019-03-01", "2019-02-01"]),
-                         "avg_entry": [50.0, 50.0, 20.0], "exit_price": [80.0, 60.0, 19.0],
-                         "shares": [100, 100, 10], "return_pct": [60.0, 20.0, -5.0]})
+    return pd.DataFrame({"symbol": ["BBB", "AAA", "ZZZ", "AAA"],
+                         "entry_date": pd.to_datetime(["2018-12-04", "2018-12-04", "2019-01-08", "2017-09-19"]),
+                         "exit_date": pd.to_datetime(["2019-03-01", "2019-03-01", "2019-02-01", "2017-12-01"]),
+                         "avg_entry": [50.0, 50.0, 20.0, 50.0], "exit_price": [80.0, 60.0, 19.0, 55.0],
+                         "shares": [100, 100, 10, 100], "return_pct": [60.0, 20.0, -5.0, 10.0]})
 
 
 def test_winner_probe_shows_no_sf1_numbers(sources):
@@ -273,7 +273,7 @@ def test_winner_probe_shows_no_sf1_numbers(sources):
     sec = text.split("## 3.")[1].split("## 4.")[0]
     assert "BBB" in sec and "2018-12-04" in sec and "2018-11-27" in sec          # Kaufdatum und 5 Tage davor
     w = summary["winners"]
-    assert w["trades"] == 3 and w["rows"] == 6
+    assert w["trades"] == 4 and w["rows"] == 8
     assert w["sf1_fails"].get("C-02", 0) >= 1
     # SF1-Spalten: nur Merkmale (gleich / abweichend (Richtung, Klasse oder Ursache) / fehlt / datekey gleich / +n Tage),
     # keine genauen Prozentwerte (sonst ließe sich der SF1-Wert aus EDGAR-Wert + Prozent zurückrechnen)
@@ -284,14 +284,16 @@ def test_winner_probe_shows_no_sf1_numbers(sources):
                 h != "SF1 scheitert an"]
     assert sf1_cols
     ok = re.compile(r"^(–|gleich|fehlt|abweichend \((höher|niedriger), (< 5 %|5–25 %|25–100 %|> 100 %|"
-                    r"Split-Faktor (1,5|\d+)|Vorzeichen|Faktor 1000/1e6)\)|datekey gleich|"
-                    r"datekey [+−]\d+ Tage)$")
+                    r"Split-Faktor|Vorzeichen|Einheitenfaktor)\)|datekey (gleich|früher|\+1–5 Tage|"
+                    r"\+6–30 Tage|> \+30 Tage))$")
     for ln in table:
         cells = [c.strip() for c in ln.strip().strip("|").split("|")]
         for i in sf1_cols:
             assert ok.match(cells[i]), (header[i], cells[i])
     assert "abweichend (höher, > 100 %)" in sec                       # AAA 2018Q3 EPS weicht ab (+241 %)
-    assert "abweichend (höher, Split-Faktor 2)" in sec                # BBB Vorjahresquartal unbereinigt
+    assert "abweichend (höher, Split-Faktor)" in sec                  # BBB Vorjahresquartal unbereinigt
+    assert "datekey > +30 Tage" in sec                                # AAA 2017Q2: SF1 40 Tage später
+    assert not re.search(r"Faktor \d", sec) and not re.search(r"datekey [+−]\d+ Tage", sec)
     assert "relativ" not in sec and not re.search(r"[+−]\d+ %", sec)
 
 
@@ -357,3 +359,144 @@ def test_cli_passes_arguments(monkeypatch, tmp_path):
     assert seen == {"start": "2018-01-02", "end": "2019-01-01", "screen_days": "mon,wed",
                     "symbols": ["AAA", "BBB"], "max_symbols": 5, "trades_path": "t.parquet",
                     "universe_filter": True}
+
+
+# ------------------------------------------------------------------ Nachbesserung (Review)
+
+def _sf1_frame_of(raw):
+    from canslim.pipeline.fundamentals_source import sf1_to_frame
+    return sf1_to_frame(raw)
+
+
+def test_sf1_first_report_compared_and_corrections_counted(sources):
+    """Punkt 1: SF1-Erstmeldung gegen EDGAR-Erstmeldung; eine spätere SF1-Korrektur wird getrennt gezählt."""
+    from canslim.pipeline.fundcheck import compare_quarters
+
+    edgar, _, raw = sources
+    a = raw[raw["ticker"] == "AAA"]
+    end = pd.Timestamp("2016-03-31")
+    fix = a[(a["dimension"] == "ARQ") & (a["reportperiod"] == end)].copy()
+    fix["datekey"] = fix["datekey"] + D(days=200)
+    fix["epsdil"] = fix["epsdil"] * 1.37                                # SF1 korrigiert später
+    a = pd.concat([a, fix], ignore_index=True)
+    q = compare_quarters(edgar.frame("AAA"), a, _sf1_frame_of(a), pd.Timestamp("2014-01-01"),
+                         pd.Timestamp("2020-06-30"))
+    r = q[(q["metric"] == "eps_diluted") & (q["end"] == end)].iloc[0]
+    assert r["status"] == "match"
+    assert bool(r["sf1_changed"]) and r["sf1_change_cause"] == "restatement"
+    assert int(q.loc[q["metric"] == "eps_diluted", "sf1_changed"].sum()) == 1
+
+
+def test_sf1_corrections_in_summary_and_report(sources):
+    from canslim.pipeline.fundcheck import run_compare
+
+    edgar, sf1, raw = sources
+    a = raw[raw["ticker"] == "AAA"]
+    fix = a[(a["dimension"] == "ARQ") & (a["reportperiod"] == pd.Timestamp("2016-03-31"))].copy()
+    fix["datekey"] = fix["datekey"] + D(days=200)
+    fix["epsdil"] = fix["epsdil"] * 1.37
+    sf1._rows["AAA"] = pd.concat([a, fix], ignore_index=True)
+    text, s = run_compare(edgar, sf1, ["AAA"], [], lambda x: None, start=pd.Timestamp("2018-09-01"),
+                          end=pd.Timestamp("2019-06-30"), quarters_from=pd.Timestamp("2014-01-01"))
+    assert s["quarters"]["eps_diluted"]["sf1_changed_later"] == {"restatement": 1}
+    assert "SF1 korrigiert später" in text
+
+
+class _Client:
+    def __init__(self, path):
+        self.cache_dir = path
+
+
+def test_failures_missing_and_fetched_are_counted(sources, tmp_path):
+    """Punkt 2: Ausnahme je Aktie -> Lauf läuft weiter und zählt; Aktien ohne EDGAR; neu von der SEC geladen."""
+    from canslim.pipeline.fundcheck import run_compare
+
+    _, sf1, _ = sources
+    edgar = FakeEdgar({"AAA": _edgar_frame(False), "BBB": _edgar_frame(True), "CCC": None,
+                       "ERR": _edgar_frame(False)})
+    edgar.client = _Client(tmp_path)
+    (tmp_path / "facts_1.json.gz").write_bytes(b"x")                  # AAA im Cache
+    (tmp_path / "facts_2.json.gz").write_bytes(b"x")                  # BBB im Cache
+    (tmp_path / "facts_3.none").touch()                               # CCC: SEC ohne Daten, vermerkt
+    sf1._rows["ERR"] = sf1._rows["AAA"].assign(ticker="ERR")
+
+    def bars_fn(sym):
+        if sym == "ERR":
+            raise RuntimeError("kaputt")
+        return _bars()
+
+    text, s = run_compare(edgar, sf1, ["AAA", "BBB", "CCC", "ERR"], _screen_dates(), bars_fn,
+                          start=pd.Timestamp("2018-09-01"), end=pd.Timestamp("2019-06-30"))
+    m = s["meta"]
+    assert m["symbols_failed"] == 1 and m["edgar_missing"] == 1 and m["edgar_fetched"] == 1
+    assert s["screen"]["symbols_screened"] == 3                        # AAA, BBB, CCC; ERR fehlgeschlagen
+    assert "fehlgeschlagen" in text and "neu von der SEC" in text
+
+
+def test_forward_returns_delisted_last_price(sources):
+    """Punkt 3: delistete Aktie mit letztem Kurs bewerten, sonst Fenster über das Datenende weglassen und zählen."""
+    from canslim.pipeline.fundcheck import run_compare
+
+    edgar, sf1, _ = sources
+    short = _bars(end="2019-02-28", drift=0.0015)
+    kw = dict(start=pd.Timestamp("2018-09-01"), end=pd.Timestamp("2019-06-30"))
+    _, s1 = run_compare(edgar, sf1, ["BBB"], _screen_dates(), lambda x: short, delisted={"BBB"}, **kw)
+    r1 = s1["screen"]["forward_returns"]["nur EDGAR"]
+    assert r1["120"]["n"] == r1["20"]["n"] > 0
+    assert s1["screen"]["forward_delisted_last_price"]["120"] > 0
+    assert s1["screen"]["forward_beyond_data_end"]["120"] == 0
+    _, s2 = run_compare(edgar, sf1, ["BBB"], _screen_dates(), lambda x: short, delisted=set(), **kw)
+    r2 = s2["screen"]["forward_returns"]["nur EDGAR"]
+    assert r2["120"]["n"] < r2["20"]["n"]
+    assert s2["screen"]["forward_beyond_data_end"]["120"] > 0
+    assert s2["screen"]["forward_delisted_last_price"]["120"] == 0
+
+
+def test_period_shift_only_between_11_and_46_days(sources):
+    """Punkt 5: „Periodenende verschoben“ nur bei 11–46 Tagen Abstand, sonst „ohne dieses Quartal“."""
+    from canslim.pipeline.fundcheck import compare_quarters
+
+    edgar, _, _ = sources
+    rows = [("AAA", "ARQ", pd.Timestamp("2016-03-31"), pd.Timestamp("2016-05-05"), 1.69, 169e6, 1, np.nan, 1),
+            ("AAA", "ARQ", pd.Timestamp("2016-04-05"), pd.Timestamp("2016-05-06"), 1.69, 169e6, 1, np.nan, 1),
+            ("AAA", "ARQ", pd.Timestamp("2016-07-30"), pd.Timestamp("2016-08-30"), 1.7, 171e6, 1, np.nan, 1)]
+    raw = pd.DataFrame(rows, columns=["ticker", "dimension", "reportperiod", "datekey", "epsdil", "revenue",
+                                      "netinc", "ebt", "equity"])
+    q = compare_quarters(edgar.frame("AAA"), raw, _sf1_frame_of(raw), pd.Timestamp("2015-10-01"),
+                         pd.Timestamp("2016-12-31"))
+    eps = q[q["metric"] == "eps_diluted"].set_index("end")
+    assert eps.at[pd.Timestamp("2016-03-31"), "status"] == "match"
+    dup = eps.loc[pd.Timestamp("2016-04-05")]                          # 5 Tage neben einem gepaarten Quartal
+    assert dup["status"] == "sf1_only" and dup["cause"] == "EDGAR ohne dieses Quartal"
+    assert eps.at[pd.Timestamp("2016-07-30"), "cause"] == "Periodenende verschoben"     # 30 Tage
+    assert eps.at[pd.Timestamp("2016-06-30"), "cause"] == "Periodenende verschoben"
+    assert eps.at[pd.Timestamp("2015-12-31"), "cause"] == "SF1 ohne dieses Quartal"     # > 46 Tage
+
+
+def test_ratio_cause_categories():
+    from canslim.pipeline.fundcheck import ratio_cause
+
+    assert ratio_cause(1000 * 5.0e6, 5.0e6, "revenue") == "scale"
+    assert ratio_cause(5.0e6, 1e6 * 5.0e6, "revenue") == "scale"
+    assert ratio_cause(-2.5, 2.5, "eps_diluted") == "sign"
+    assert ratio_cause(2.0, 1.0, "eps_diluted") == "split"
+    assert ratio_cause(1.0, 3.0, "eps_diluted") == "split"
+    assert ratio_cause(2.0e6, 1.0e6, "revenue") is None               # Umsatz kennt keine Splits
+    assert ratio_cause(1.3, 1.0, "eps_diluted") is None
+
+
+def test_deviation_cause_categories():
+    from canslim.pipeline.fundcheck import _deviation_cause
+
+    end = pd.Timestamp("2018-12-31")
+    none = pd.Series(dtype=float)
+    years = pd.Series([4.0], index=[end])
+    # SF1-Q4 = Jahres-EPS bei abgeleitetem EDGAR-Q4: Q4 = Jahreswert, nicht Split-Faktor 4
+    assert _deviation_cause("eps_diluted", "q4_derived", end, 4.0, 1.0, 1.0, years, False) == "Q4 = Jahreswert"
+    assert _deviation_cause("eps_diluted", "quarter", end, 2.0, 1.0, 1.0, none, False) == "Split-Faktor"
+    assert _deviation_cause("eps_diluted", "quarter", end, -1.0, 1.0, 1.0, none, False) == "Vorzeichen"
+    assert _deviation_cause("revenue", "quarter", end, 5e9, 5e6, 5e6, none, False) == "Faktor 1000/1e6"
+    assert _deviation_cause("revenue", "quarter", end, 1.3e6, 1e6, 1.3e6, none, False) == "SF1 = späterer EDGAR-Wert"
+    assert _deviation_cause("revenue", "quarter", end, 1.3e6, 1e6, 1e6, none, True).startswith("Finanzwerte")
+    assert _deviation_cause("eps_diluted", "q4_derived", end, 1.3, 1.0, 1.0, years, False) == "Q4-Ableitung"
+    assert _deviation_cause("eps_diluted", "quarter", end, 1.3, 1.0, 1.0, none, False) == "sonstige"
