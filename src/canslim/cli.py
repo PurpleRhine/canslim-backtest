@@ -12,6 +12,8 @@
     canslim sharadar sync [--tables TICKERS SEP] [--with-sf3] (Sharadar nach data/sharadar/ laden, C12a)
     canslim sharadar check                                    (Stichprobe -> data/runs/sharadar_check.report.md)
     canslim sharadar build-cache                              (data/sharadar -> data/sharadar_cache für source: sharadar, C12b)
+    canslim sharadar compare-fundamentals [--start --end --screen-days --symbols --max-symbols --trades]
+                                                              (EDGAR vs. SF1 -> data/runs/sharadar_fundcheck.report.md, C15)
 """
 
 from __future__ import annotations
@@ -52,6 +54,17 @@ def main(argv: list[str] | None = None) -> None:
     sh_sub.add_parser("check", help="zusammengefasster Bericht nach data/runs/sharadar_check.report.md")
     sh_sub.add_parser("build-cache", help="data/sharadar/ in Backtest-Formate nach data/sharadar_cache/ "
                                           "übersetzen (für implementation.data.source: sharadar)")
+    sh_cf = sh_sub.add_parser("compare-fundamentals",
+                              help="Fundamentaldaten EDGAR vs. SF1 abgleichen (nur Zusammenfassung) -> "
+                                   "data/runs/sharadar_fundcheck.report.md / .summary.json (C15)")
+    sh_cf.add_argument("--start", default="2017-03-14")
+    sh_cf.add_argument("--end", default="2025-10-31")
+    sh_cf.add_argument("--screen-days", default="tue,thu")
+    sh_cf.add_argument("--symbols", default=None, help="nur diese Aktien, z. B. AAPL,NVDA")
+    sh_cf.add_argument("--max-symbols", type=int, default=None, help="gleichmäßige Stichprobe (Standard: alle)")
+    sh_cf.add_argument("--trades", default=None, help="trades.parquet eines Laufs für die Gewinner-Probe")
+    sh_cf.add_argument("--no-universe-filter", action="store_true",
+                       help="alle Screen-Tage zählen, nicht nur Tage im Universum (Mindestpreis, Volumen)")
     for name in ("screen", "daily", "market", "backtest"):
         p = sub.add_parser(name)
         p.add_argument("--demo", action="store_true", help="synthetische Daten, keine Keys nötig")
@@ -128,6 +141,14 @@ def main(argv: list[str] | None = None) -> None:
                 from canslim.data.sharadar_cache import build_cache
 
                 print(json.dumps(build_cache(), indent=2))
+            elif args.sharadar_cmd == "compare-fundamentals":
+                from canslim.pipeline import fundcheck
+
+                out = fundcheck.compare_fundamentals(
+                    start=args.start, end=args.end, screen_days=args.screen_days,
+                    symbols=args.symbols.split(",") if args.symbols else None, max_symbols=args.max_symbols,
+                    trades_path=args.trades, universe_filter=not args.no_universe_filter)
+                print(f"Bericht: {out}")
             else:
                 sharadar.check()
                 print("Bericht: data/runs/sharadar_check.report.md")
