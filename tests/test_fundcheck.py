@@ -275,20 +275,24 @@ def test_winner_probe_shows_no_sf1_numbers(sources):
     w = summary["winners"]
     assert w["trades"] == 3 and w["rows"] == 6
     assert w["sf1_fails"].get("C-02", 0) >= 1
-    # SF1-Spalten: nur Merkmale (gleich / abweichend (+x % relativ) / fehlt / datekey gleich / +n Tage)
+    # SF1-Spalten: nur Merkmale (gleich / abweichend (Richtung, Klasse oder Ursache) / fehlt / datekey gleich / +n Tage),
+    # keine genauen Prozentwerte (sonst ließe sich der SF1-Wert aus EDGAR-Wert + Prozent zurückrechnen)
     header = [c.strip() for c in sec.split("\n| Ticker")[1].split("\n")[0].split("|")]
     header = ["Ticker"] + header[1:]
     table = [ln for ln in sec.splitlines() if ln.startswith("| ") and not ln.startswith("| Ticker")]
     sf1_cols = [i for i, h in enumerate(header) if h.startswith("SF1 ") and h != "SF1 C/A" and
                 h != "SF1 scheitert an"]
     assert sf1_cols
-    ok = re.compile(r"^(–|gleich|fehlt|abweichend \([+−]\d+ % relativ\)|datekey gleich|"
+    ok = re.compile(r"^(–|gleich|fehlt|abweichend \((höher|niedriger), (< 5 %|5–25 %|25–100 %|> 100 %|"
+                    r"Split-Faktor (1,5|\d+)|Vorzeichen|Faktor 1000/1e6)\)|datekey gleich|"
                     r"datekey [+−]\d+ Tage)$")
     for ln in table:
         cells = [c.strip() for c in ln.strip().strip("|").split("|")]
         for i in sf1_cols:
             assert ok.match(cells[i]), (header[i], cells[i])
-    assert "abweichend (+" in sec                                     # AAA 2018Q3 EPS weicht ab
+    assert "abweichend (höher, > 100 %)" in sec                       # AAA 2018Q3 EPS weicht ab (+241 %)
+    assert "abweichend (höher, Split-Faktor 2)" in sec                # BBB Vorjahresquartal unbereinigt
+    assert "relativ" not in sec and not re.search(r"[+−]\d+ %", sec)
 
 
 def test_report_contains_no_sf1_values(sources):

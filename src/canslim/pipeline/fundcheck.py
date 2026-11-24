@@ -12,7 +12,7 @@ Hintergrund: derselbe Backtest bringt mit EDGAR 18,0 % p. a., mit SF1 6,9 %. Der
 4. Bewertung: Hauptursache nach Häufigkeit.
 
 Lizenz: Bericht und summary.json enthalten **keine SF1-Einzelwerte** – nur Zählungen, Anteile, Verteilungen und für
-SF1 Merkmale wie „gleich / abweichend (+x % relativ) / fehlt“. Speicher: Aktie für Aktie, die Tabellen beider
+SF1 Merkmale wie „gleich / abweichend (Richtung, grobe Klasse oder Ursache) / fehlt“. Speicher: Aktie für Aktie, die Tabellen beider
 Quellen werden nach jeder Aktie wieder freigegeben (Server 3,7 GB).
 """
 
@@ -500,9 +500,20 @@ def _feature_value(s_val, e_val, metric) -> str:
         return "–"
     if _close(s_val, e_val, metric):
         return "gleich"
-    rel = (s_val - e_val) / abs(e_val) * 100 if e_val else np.inf
-    pct = max(1, int(round(abs(rel)))) if np.isfinite(rel) else 999
-    return f"abweichend ({'+' if rel > 0 else '−'}{pct} % relativ)"
+    # nur grobe Klasse + Richtung bzw. erkannte Ursache: aus EDGAR-Wert + genauem Prozent ließe sich der
+    # SF1-Wert zurückrechnen (Lizenz)
+    direction = "höher" if s_val > e_val else "niedriger"
+    cause = ratio_cause(s_val, e_val, metric)
+    if cause == "split":
+        r = abs(s_val / e_val)
+        r = r if r >= 1 else 1 / r
+        f = min(SPLIT_FACTORS, key=lambda x: abs(r / x - 1))
+        return f"abweichend ({direction}, Split-Faktor {f:g})".replace("1.5", "1,5")
+    if cause in ("sign", "scale"):
+        return f"abweichend ({direction}, {CAUSE_LABEL[cause]})"
+    rel = abs(s_val - e_val) / abs(e_val) if e_val else np.inf
+    cls = "< 5 %" if rel < 0.05 else "5–25 %" if rel < 0.25 else "25–100 %" if rel <= 1 else "> 100 %"
+    return f"abweichend ({direction}, {cls})"
 
 
 def _lookup(series: pd.DataFrame, end) -> pd.Series | None:
