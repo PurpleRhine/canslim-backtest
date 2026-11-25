@@ -205,6 +205,10 @@ Kurse inkl. delisteter Aktien und point-in-time-Fundamentaldaten aus dem „Shar
 ```bash
 canslim sharadar sync      # TICKERS, SEP, SF1, ACTIONS als Parquet nach data/sharadar/ (SF3 nur mit --with-sf3)
 canslim sharadar check     # zusammengefasster Bericht nach data/runs/sharadar_check.report.md
+# C15: Fundamentaldaten EDGAR vs. SF1 (Quartale, C/A je Screen-Tag, Folge-Renditen, Gewinner-Probe) – nur Zusammenfassung
+canslim sharadar compare-fundamentals [--start 2017-03-14] [--end 2025-10-31] [--screen-days tue,thu] \
+    [--symbols AAPL,NVDA] [--max-symbols 500] [--trades data/runs/<lauf>.trades.parquet]
+                           # -> data/runs/sharadar_fundcheck.report.md und .summary.json
 ```
 
 Lizenz: Rohdaten bleiben unter `data/sharadar/` auf dem Server – nie ins Repo, nie weitergeben oder veröffentlichen.
