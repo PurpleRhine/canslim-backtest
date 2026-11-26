@@ -151,7 +151,9 @@ def sources(tmp_path):
     p = tmp_path / "fundamentals.parquet"
     df.to_parquet(p, index=False)
     edgar = FakeEdgar({"AAA": _edgar_frame(False), "BBB": _edgar_frame(True)})
-    return edgar, CountingSF1(p), df
+    # ohne Split-Bereinigung (C16): die Tests hier prüfen den Abgleich an der bekannten Split-Abweichung;
+    # mit Bereinigung: test_sharadar_splits.py::test_fundcheck_split_case_equal_after_adjustment
+    return edgar, CountingSF1(p, split_adjust=False), df
 
 
 def _screen_dates():
@@ -323,6 +325,7 @@ def test_compare_fundamentals_writes_report(tmp_path, monkeypatch, sources):
     cache = tmp_path / "sharadar_cache"
     (cache / "bars").mkdir(parents=True)
     raw.to_parquet(cache / "fundamentals.parquet", index=False)
+    pd.DataFrame({"ticker": ["BBB"], "date": [SPLIT], "value": [2.0]}).to_parquet(cache / "splits.parquet")
     for s, b in {"AAA": _bars(), "BBB": _bars(drift=0.0015), "SPY": _bars(), "CCC": _bars()}.items():
         b.to_parquet(cache / "bars" / f"{s}.parquet")
     monkeypatch.setattr(fundcheck, "_make_edgar", lambda: edgar)
