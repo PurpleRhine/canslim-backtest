@@ -75,6 +75,13 @@ def _write_tables(src, dates=None, with_sfp=True, sep_rows_per_group=7):
         sfp = pd.concat([_price_rows(s, dates, 300.0, split_factor=1.0) for s in ("SPY", "QQQ", "DIA")])
         sfp.to_parquet(src / "SFP.parquet", index=False)
     _sf1().to_parquet(src / "SF1.parquet", index=False)
+    _actions().to_parquet(src / "ACTIONS.parquet", index=False)
+
+
+def _actions() -> pd.DataFrame:
+    """ACTIONS ohne Split im Universum (C16: build-cache schreibt splits.parquet)."""
+    return pd.DataFrame({"date": pd.to_datetime(["2000-01-10", "2000-01-12"]), "action": ["dividend", "split"],
+                         "ticker": ["AAA", "ETFX"], "value": [0.5, 2.0]})
 
 
 def _sf1() -> pd.DataFrame:
@@ -340,6 +347,7 @@ def test_end_to_end_backtest_with_sharadar_source(tmp_path, monkeypatch):
                       "sicindustry": "X"})
     t.to_parquet(src / "TICKERS.parquet", index=False)
     _sf1().assign(ticker="SYN000").to_parquet(src / "SF1.parquet", index=False)
+    _actions().to_parquet(src / "ACTIONS.parquet", index=False)
     _sc().build_cache()
     idx = syn["SPY"].index
     out = runs.run_backtest_with_report(start=str(idx[330].date()), end=str(idx[-1].date()), name="sh_e2e")

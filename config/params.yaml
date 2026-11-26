@@ -238,6 +238,11 @@ implementation:
                           "Domestic Common Stock Secondary Class"]
     sharadar_exchanges: ["NYSE", "NASDAQ", "NYSEMKT"]   # wie Alpaca NYSE/NASDAQ/AMEX (NYSEMKT = früher AMEX)
     sharadar_delisted_exchanges: ["OTC"]   # delistete Firmen, die zuletzt außerbörslich gehandelt wurden (z. B. LEHMQ)
+    # C16, Regelwerk §12.1: SF1 ARQ/ARY-EPS sind „as reported“ (nicht split-bereinigt) -> point-in-time bereinigen:
+    # EPS mit datekey < Split-Tag <= Stichtag ÷ Verhältnis (ACTIONS split, value = neue/alte Aktien, 3:1 = 3.0);
+    # braucht data/sharadar_cache/splits.parquet (build-cache). Standard true, weil Datenfehler; false = bisheriges
+    # Verhalten (alte sh_*-Läufe bis sh_k reproduzieren). EDGAR/Alpaca-Pfad unberührt.
+    sharadar_split_adjust: true
     # Diagnose-Schalter (C14, Regelwerk §12.1), nur mit source: sharadar wirksam; Standard = bisheriges Verhalten
     sharadar_universe: "all"               # all (ganzer Cache inkl. delisteter) | survivors: nur heute gelistete
                                            # (TICKERS isdelisted != "Y") | alpaca: nur Symbole, die auch in data/bars

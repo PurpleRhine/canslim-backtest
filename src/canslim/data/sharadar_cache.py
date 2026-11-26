@@ -8,6 +8,8 @@ einmalig nach ``data/sharadar_cache/``:
     exchanges.json          Symbol -> Börse (NYSE, NASDAQ, AMEX, OTC) wie ``store.save_exchanges``
     sic.json                Symbol -> {sic, name} wie ``store.save_sic_map`` (TICKERS siccode/sicindustry)
     fundamentals.parquet    SF1 ARQ/ARY point-in-time (datekey = ab wann bekannt), für SharadarFundamentals
+    splits.parquet          Splits aus ACTIONS (ticker, date, value = neue Aktien je alte Aktie, z. B. 3:1 = 3.0,
+                            1:10-Reverse-Split = 0.1) für die point-in-time Split-Bereinigung der SF1-EPS (C16)
     tickers.parquet         Universum mit permaticker (stabile ID), Kategorie, Börse, delistet ja/nein
 
 Mit ``implementation.data.source: sharadar`` nimmt der Backtest dann diese Ablage statt ``data/bars`` + SEC EDGAR.
@@ -215,6 +217,68 @@ def _fundamentals(sf1: Path, tickers: list[str]) -> pd.DataFrame:
     return df[cols].sort_values(["ticker", "dimension", "reportperiod", "datekey"]).reset_index(drop=True)
 
 
+# ---------------------------------------------------------------- Splits (C16)
+
+SPLIT_COLUMNS = ["ticker", "date", "value"]
+
+
+def _splits(actions: Path, tickers: list[str]) -> pd.DataFrame:
+    """Split-Ereignisse der Universums-Ticker aus ACTIONS (action == "split"). value = Verhältnis neue/alte
+    Aktien (Sharadar: 3:1-Split = 3.0, Reverse-Split 1:10 = 0.1); Zeilen ohne gültiges Verhältnis (≤ 0, NaN, 1)
+    fallen weg."""
+    have = pq.ParquetFile(actions).schema_arrow.names
+    if miss := [c for c in ("date", "action", "ticker", "value") if c not in have]:
+        raise SystemExit(f"{actions.name}: Spalten fehlen ({', '.join(miss)}) – "
+                         "'canslim sharadar sync --tables ACTIONS' laufen lassen.")
+    parts = [df for df, _, _ in _iter_filtered(
+        actions, ["ticker", "date", "action", "value"], tickers,
+        extra=lambda t: pc.equal(pc.utf8_lower(t["action"].cast(pa.string())), "split")) if df is not None]
+    if not parts:
+        return pd.DataFrame({"ticker": pd.Series(dtype=str), "date": pd.Series(dtype="datetime64[ns]"),
+                             "value": pd.Series(dtype="float64")})
+    df = pd.concat(parts, ignore_index=True)
+    df["ticker"] = df["ticker"].astype(str)
+    df["date"] = pd.to_datetime(df["date"]).astype("datetime64[ns]")
+    df["value"] = pd.to_numeric(df["value"], errors="coerce").astype("float64")
+    df = df[df["date"].notna() & np.isfinite(df["value"]) & (df["value"] > 0) & (df["value"] != 1.0)]
+    df = df.drop_duplicates(["ticker", "date"], keep="last")
+    return df[SPLIT_COLUMNS].sort_values(["ticker", "date"]).reset_index(drop=True)
+
+
+def _check_splits(splits: pd.DataFrame, bars: Path, tol: float = 0.05) -> dict[str, int]:
+    """Plausibilität von ACTIONS.value an den Kursen: (close_raw/close) am Handelstag vor dem Split geteilt durch
+    denselben Quotienten am Split-Tag = Split-Verhältnis. Zählt passend / umgekehrt (1/value) / anders / ohne
+    Kurse. Nur Zählungen (Log und build_info), keine Kurse."""
+    out = {"ok": 0, "inverted": 0, "other": 0, "no_prices": 0}
+    for t, g in splits.groupby("ticker", sort=False):
+        f = bars / f"{t}.parquet"
+        if not f.exists():
+            out["no_prices"] += len(g)
+            continue
+        b = pd.read_parquet(f, columns=["close", "close_raw"])
+        ratio = (b["close_raw"] / b["close"]).to_numpy(dtype="float64")
+        idx = b.index.to_numpy()
+        for d, v in zip(g["date"].to_numpy(), g["value"].to_numpy(dtype="float64")):
+            i = int(np.searchsorted(idx, d, side="left"))
+            if i == 0 or i >= len(idx):
+                out["no_prices"] += 1
+                continue
+            implied = ratio[i - 1] / ratio[i]
+            if not np.isfinite(implied) or implied <= 0:
+                out["other"] += 1
+            elif abs(implied / v - 1) <= tol:
+                out["ok"] += 1
+            elif abs(implied * v - 1) <= tol:
+                out["inverted"] += 1
+            else:
+                out["other"] += 1
+    return out
+
+
+def splits_path(dest: Path | None = None) -> Path:
+    return Path(dest or cache_dir()) / "splits.parquet"
+
+
 # ---------------------------------------------------------------- build-cache
 
 def build_cache(src: Path | None = None, dest: Path | None = None, buckets: int = 32) -> dict:
@@ -224,7 +288,7 @@ def build_cache(src: Path | None = None, dest: Path | None = None, buckets: int 
     if not (src / "SFP.parquet").exists():
         raise SystemExit(f"SFP fehlt unter {src} (Index-ETFs SPY/QQQ/DIA). "
                          "Erst 'canslim sharadar sync --tables SFP' laufen lassen.")
-    for table in ("TICKERS", "SEP", "SF1"):
+    for table in ("TICKERS", "SEP", "SF1", "ACTIONS"):
         if not (src / f"{table}.parquet").exists():
             raise SystemExit(f"{table} fehlt unter {src}. Erst 'canslim sharadar sync' laufen lassen.")
     uni = select_universe(pd.read_parquet(src / "TICKERS.parquet"))
@@ -269,9 +333,16 @@ def build_cache(src: Path | None = None, dest: Path | None = None, buckets: int 
 
     fund = _fundamentals(src / "SF1.parquet", tickers)
     fund.to_parquet(dest / "fundamentals.parquet", index=False)
+    splits = _splits(src / "ACTIONS.parquet", tickers)
+    splits.to_parquet(splits_path(dest), index=False)
+    check = _check_splits(splits, dest / "bars")
+    log.info("Splits: %d (Kursprüfung ACTIONS.value: %s)", len(splits), check)
+    if check["inverted"] > check["ok"]:
+        log.warning("ACTIONS.value wirkt umgekehrt (alte/neue Aktien) – Split-Bereinigung der SF1-EPS prüfen!")
     info = {"stocks": len(uni), "delisted": int((uni["isdelisted"] == "Y").sum()), "index_etfs": len(found_idx),
             "bar_rows": int(sum(rows.values())), "sic_codes": len(sic), "fundamental_rows": len(fund),
-            "fundamental_tickers": int(fund["ticker"].nunique()), "seconds": round(time.time() - t0, 1)}
+            "fundamental_tickers": int(fund["ticker"].nunique()), "splits": len(splits),
+            "splits_check": check, "seconds": round(time.time() - t0, 1)}
     (dest / "build_info.json").write_text(json.dumps({**info, "built": pd.Timestamp.now().isoformat()}, indent=1))
     log.info("Sharadar-Cache fertig: %s", info)
     return info

@@ -149,6 +149,12 @@ def _release(src, sym: str) -> None:
             d.pop(sym, None)
 
 
+def _frame_at(src, sym: str, as_of):
+    """Tabelle, wie die Auswertung sie zum Stichtag sieht: SF1 split-bereinigt (C16, frame_at), sonst frame."""
+    fa = getattr(src, "frame_at", None)
+    return fa(sym, as_of) if fa is not None else src.frame(sym)
+
+
 # ------------------------------------------------------------------ 1. Quartalsebene
 
 def _first_reported(frame, metric: str, lo: pd.Timestamp, hi: pd.Timestamp) -> dict:
@@ -530,7 +536,7 @@ def _screen_symbol(acc: Accumulator, sym: str, edgar, sf1, bars: pd.DataFrame, d
     mask = _universe(bars, exchange, use_filter)
     idx = bars.index.to_numpy()
     close = bars["close"].to_numpy(dtype=float)
-    e_frame, s_frame = edgar.frame(sym), sf1.frame(sym)
+    e_frame = edgar.frame(sym)
     prev = None
     seen = False
     for d in dates:
@@ -542,7 +548,7 @@ def _screen_symbol(acc: Accumulator, sym: str, edgar, sf1, bars: pd.DataFrame, d
         if prev is not None and prev[0] is re and prev[1] is rs:        # gleicher Berichtsstand -> gleiches Ergebnis
             out = prev[2]
         else:
-            out = _outcome(re, rs, e_frame, s_frame, d)
+            out = _outcome(re, rs, e_frame, _frame_at(sf1, sym, d), d)     # SF1-EPS bereinigt wie rs
             prev = (re, rs, out)
         acc.add_screen(out, _forward(close, p, delisted, acc, counted=out["group"] is not None))
     acc.screened += int(seen)
@@ -577,7 +583,7 @@ def _lookup(series: pd.DataFrame, end) -> pd.Series | None:
 
 def _winner_row(sym, d, ret, edgar, sf1, sq) -> tuple[dict, str, str, list[str]]:
     re, rs = edgar(sym, d), sf1(sym, d)
-    e_frame, s_frame = edgar.frame(sym), sf1.frame(sym)
+    e_frame, s_frame = edgar.frame(sym), _frame_at(sf1, sym, d)     # SF1-EPS split-bereinigt zum Kaufdatum
     e_ca, s_ca = _status(re, "CA"), _status(rs, "CA")
     fails = []
     for k in CA_CHECKS:

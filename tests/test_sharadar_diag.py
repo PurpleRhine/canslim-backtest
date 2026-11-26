@@ -59,6 +59,8 @@ def env(tmp_path, monkeypatch):
                       "sicindustry": "X"})
     t.to_parquet(src / "TICKERS.parquet", index=False)
     _sf1("SYN001").to_parquet(src / "SF1.parquet", index=False)
+    pd.DataFrame({"date": [syn["SPY"].index[0]], "action": ["dividend"], "ticker": ["SYN001"],
+                  "value": [0.1]}).to_parquet(src / "ACTIONS.parquet", index=False)   # C16: build-cache braucht ACTIONS
     sharadar_cache.build_cache()
 
     # Alpaca-Ablage: andere Kurse (anderer Seed), andere Börsenzuordnung, mehr als min_exchange_stocks Aktien
