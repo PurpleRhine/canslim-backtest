@@ -318,3 +318,39 @@ def test_fundcheck_split_case_equal_after_adjustment(tmp_path):
     assert sc["crosstab_CA"]["pass"]["fail"] == 0 and sc["crosstab_CA"]["fail"]["pass"] == 0
     assert sc["checks"]["C-02"].get("different", 0) == 0 and sc["checks"]["A-01"].get("different", 0) == 0
     assert sc["crosstab_CA"]["pass"]["pass"] > 0
+
+
+def _bbb(tmp_path, rows, name="c"):
+    from tests import test_fundcheck as tf
+
+    p = _write(tmp_path, rows, _splits([("BBB", tf.SPLIT, 2)]), name)
+    return tf.FakeEdgar({"BBB": tf._edgar_frame(True)}), SharadarFundamentals(p)
+
+
+def test_fundcheck_reason_for_split_stock_with_other_deviation_is_not_split(tmp_path):
+    """BBB mit zusätzlicher Abweichung im Vorjahresquartal 2017Q3 (SF1 bereinigt 2,5 × EDGAR, roh 5 ×):
+    die Erklärung rechnet mit bereinigten SF1-EPS wie das Screen-Ergebnis -> „anderer Wert“, nicht „Split-Faktor“."""
+    from canslim.pipeline.fundcheck import run_compare
+    from tests import test_fundcheck as tf
+
+    rows = pd.DataFrame(tf._sf1_rows("BBB", True), columns=COLS)
+    q = (rows["dimension"] == "ARQ") & (rows["reportperiod"] == pd.Timestamp("2017-09-30"))
+    rows.loc[q, "epsdil"] *= 2.5
+    edgar, sf1 = _bbb(tmp_path, rows)
+    _, summary = run_compare(edgar, sf1, ["BBB"], tf._screen_dates(), lambda s: tf._bars(drift=0.0015),
+                             start=pd.Timestamp("2018-09-01"), end=pd.Timestamp("2019-06-30"))
+    reasons = summary["screen"]["reasons"]
+    assert reasons["C-02"].get("Vorjahresquartal anders: anderer Wert", 0) > 0
+    assert not any("Split-Faktor" in r for per in reasons.values() for r in per)
+
+
+def test_fundcheck_winner_probe_pure_split_shows_equal(tmp_path):
+    from canslim.pipeline.fundcheck import _sf1_quarter_rows, _winner_row
+    from tests import test_fundcheck as tf
+
+    rows = pd.DataFrame(tf._sf1_rows("BBB", True), columns=COLS)
+    edgar, sf1 = _bbb(tmp_path, rows)
+    row, e_ca, s_ca, fails = _winner_row("BBB", pd.Timestamp("2018-12-04"), 60.0, edgar, sf1,
+                                         _sf1_quarter_rows(rows))
+    assert row["SF1 EPS"] == "gleich" and row["SF1 EPS Vorjahr"] == "gleich"
+    assert e_ca == s_ca and not fails
