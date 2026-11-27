@@ -118,3 +118,20 @@ def test_watchlist_view_shows_list_ranking_and_keeps_selection(demo_dir, monkeyp
     html = " ".join(h.proto.body for h in at.get("html"))
     assert f"Watchlist am {['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'][day.weekday()]} {day:%d.%m.%Y}" in html
     assert all(s in html for s in w[w["date"] == w["date"].iloc[0]]["symbol"])
+
+
+def test_sharadar_run_uses_spy_from_sharadar_cache(tmp_path):
+    """Sharadar-Läufe (z. B. ab 1999): SPY-Linie aus dem Sharadar-Cache, nicht aus der Alpaca-Ablage (ab 2016)."""
+    from terminal import data as D
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    (runs / "sh_l_x.summary.json").write_text(json.dumps({"meta": {"data_source": "sharadar"}}))
+    (runs / "alt_x.summary.json").write_text(json.dumps({"meta": {}}))
+    bars = tmp_path / "sharadar_cache" / "bars"
+    bars.mkdir(parents=True)
+    idx = pd.date_range("1999-01-04", periods=3, freq="B")
+    pd.DataFrame({"close": [1.0, 2.0, 3.0]}, index=idx).to_parquet(bars / "SPY.parquet")
+    spy = D.run_spy(str(tmp_path), "sh_l_x")
+    assert spy is not None and spy.index[0] == idx[0] and list(spy["close"]) == [1.0, 2.0, 3.0]
+    assert D.run_spy(str(tmp_path), "alt_x") is None          # Alpaca-Lauf: wie bisher
+    assert D.run_spy(str(tmp_path), "fehlt") is None

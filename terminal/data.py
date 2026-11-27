@@ -136,6 +136,18 @@ def backtest_summary(root_dir: str, stem: str) -> dict:
         return {}
 
 
+def run_spy(root_dir: str, stem: str | None) -> pd.DataFrame | None:
+    """SPY passend zur Datenquelle des Laufs: Sharadar-Läufe (meta.data_source = sharadar, z. B. ab 1999)
+    lesen SPY aus data/sharadar_cache/bars – die Alpaca-Ablage beginnt erst 2016. Sonst None (= wie bisher)."""
+    if not stem or (backtest_summary(root_dir, stem).get("meta") or {}).get("data_source") != "sharadar":
+        return None
+    f = Path(root_dir) / "sharadar_cache" / "bars" / "SPY.parquet"
+    try:
+        return pd.read_parquet(f) if f.exists() else None
+    except (OSError, ValueError):
+        return None
+
+
 def backtests_by_age(root_dir: str) -> list[str]:
     """Backtest-Namen, neuester zuerst."""
     d = Path(root_dir) / "runs"
