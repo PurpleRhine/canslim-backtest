@@ -28,7 +28,9 @@ def render() -> None:
     bt = D.load_backtest(root, stem) if stem else D.latest_backtest(root)
     acct = None if D.is_demo() else common.account(root)
     kind = "backtest" if D.is_demo() else "screen"
-    spy = D.index_bars(root, kind).get("SPY")
+    spy = D.run_spy(root, (bt or {}).get("stem"))          # Sharadar-Lauf: SPY über den ganzen Zeitraum
+    if spy is None:
+        spy = D.index_bars(root, kind).get("SPY")
     tl = D.market(root, kind)
     left, right = st.columns([2.2, 1])
     with left:
