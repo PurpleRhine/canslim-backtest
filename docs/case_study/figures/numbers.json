@@ -1,0 +1,66 @@
+{
+ "overfitting": {
+  "variants_alpaca": 17.512,
+  "variants_short": 8.232000000000001,
+  "variants_long": 1.4722222222222223,
+  "book_short": 0.8725,
+  "book_long": -0.7575,
+  "spy_short": 14.905393600463867,
+  "spy_long": 8.09272575378418
+ },
+ "watchlist": [
+  {
+   "stage": "RS rating \u2265 80",
+   "n": 291355,
+   "mean": -0.13,
+   "median": -1.86,
+   "hit": 45.5,
+   "big": 8.66
+  },
+  {
+   "stage": "+ earnings tests\n(C, A)",
+   "n": 69194,
+   "mean": -0.21,
+   "median": -1.25,
+   "hit": 46.88,
+   "big": 7.6
+  },
+  {
+   "stage": "Tier A/B\n(all rules + base)",
+   "n": 10159,
+   "mean": 0.59,
+   "median": -1.09,
+   "hit": 47.1,
+   "big": 6.65
+  },
+  {
+   "stage": "Watchlist\n(near pivot/building)",
+   "n": 7031,
+   "mean": 0.05,
+   "median": -1.26,
+   "hit": 46.58,
+   "big": 5.16
+  },
+  {
+   "stage": "Buy candidate\n(market confirmed)",
+   "n": 461,
+   "mean": -0.6,
+   "median": -1.88,
+   "hit": 45.55,
+   "big": 2.17
+  },
+  {
+   "stage": "Breakout day",
+   "n": 83,
+   "mean": -0.85,
+   "median": -2.25,
+   "hit": 43.37,
+   "big": 3.61
+  }
+ ],
+ "concentration": {
+  "trades": 256,
+  "top10_share": 99.17599408727551,
+  "hit": 52.34375
+ }
+}

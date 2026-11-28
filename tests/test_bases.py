@@ -121,6 +121,11 @@ def test_weekly_upto_equals_weekly_and_universe_mask_equals_filter():
             mask = universe_mask(ind)
             for i in range(30, len(ind), 7):
                 a, f = weekly(ind.iloc[: i + 1][WEEK_COLS]), weekly_upto(wf, ind.iloc[: i + 1])
-                assert a[WEEK_COLS].equals(f[WEEK_COLS])
-                assert np.allclose(a.to_numpy(float), f.to_numpy(float), rtol=1e-9, atol=0, equal_nan=True)
+                price_cols = [c for c in WEEK_COLS if c != "volume"]
+                assert a[price_cols].equals(f[price_cols])          # OHLC bitgleich
+                # Wochenvolumen ist eine Summe: in float32 hängt das letzte Bit von der Summationsreihenfolge der
+                # pandas-Version ab (CI: 4246358.0 vs. 4246358.5) – dort nur relative Genauigkeit von float32
+                rtol = 1e-6 if dt == "float32" else 1e-9
+                assert np.allclose(a["volume"].to_numpy(float), f["volume"].to_numpy(float), rtol=rtol, atol=0)
+                assert np.allclose(a.to_numpy(float), f.to_numpy(float), rtol=rtol, atol=0, equal_nan=True)
                 assert mask[i] == universe_filter(ind.iloc[: i + 1])["pass"]
