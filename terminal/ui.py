@@ -86,7 +86,7 @@ def header(active: str, pills: list[tuple[str, str]]) -> None:
     keys = "".join(f'<a class="t-key{" on" if path == active else ""}" href="{href(path)}" target="_self"><b>{k}</b>{name}</a>'
                    for k, name, path in VIEWS)
     p = "".join(f'<span class="pill {c}">{esc(t)}</span>' for t, c in pills)
-    st.html(f'<header class="t-header"><div class="t-logo">SLIMSHADY<span> ▸ CAN SLIM TERMINAL</span></div>'
+    st.html(f'<header class="t-header"><div class="t-logo">CAN SLIM<span> ▸ TERMINAL</span></div>'
             f'<nav class="t-nav" aria-label="Ansichten">{keys}</nav><div class="t-pills">{p}</div></header>')
 
 

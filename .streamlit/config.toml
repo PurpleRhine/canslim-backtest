@@ -1,4 +1,4 @@
-# Streamlit-Einstellungen für das SlimShady Terminal (terminal/app.py). Dunkles Theme nach docs/terminal/SPEC.md §2.
+# Streamlit-Einstellungen für das CAN SLIM Terminal (terminal/app.py). Dunkles Theme nach docs/terminal/SPEC.md §2.
 [theme]
 base = "dark"
 primaryColor = "#FFB020"

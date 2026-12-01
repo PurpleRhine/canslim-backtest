@@ -85,7 +85,7 @@ several points. By exit rule, stop losses (−181k $) and RS-weakness exits (−
 I bought access to a survivorship-free dataset (Sharadar Core US Equities via Nasdaq Data Link: prices from 1998,
 delisted companies, point-in-time fundamentals) and re-ran the ten best variants unchanged on the same period.
 
-**Result: 17.5 % → 8.2 % a year on average.** Not one variant met the benchmark criteria.
+**Result: 17.5 % → 8.2 % a year on average** (Data: Sharadar via Nasdaq Data Link). Not one variant met the benchmark criteria.
 
 The obvious suspect, survivorship bias, was wrong. A **diagnosis ladder** changed one data component at a time:
 
@@ -150,5 +150,5 @@ statistics for the number of trials (e.g. deflated Sharpe ratio); and always com
 
 ---
 
-*Data licences: Sharadar data is used under a personal licence; only aggregated results of my own analysis are shown,
+*Data: Sharadar via Nasdaq Data Link. Sharadar data is used under a personal licence; only aggregated results of my own analysis are shown,
 no raw data. Alpaca and SEC EDGAR data are shown at stock level.*

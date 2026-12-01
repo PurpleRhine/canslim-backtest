@@ -1,6 +1,6 @@
-# SlimShady: a rule-based CAN SLIM system and why it does not beat the market
+# CAN SLIM backtest: a rule-based implementation and why it does not beat the market
 
-[![tests](https://github.com/PurpleRhine/SlimShady/actions/workflows/tests.yml/badge.svg)](https://github.com/PurpleRhine/SlimShady/actions/workflows/tests.yml)
+[![tests](https://github.com/PurpleRhine/canslim-backtest/actions/workflows/tests.yml/badge.svg)](https://github.com/PurpleRhine/canslim-backtest/actions/workflows/tests.yml)
 
 A complete, tested implementation of William O'Neil's **CAN SLIM** method (*How to Make Money in Stocks*, 4th ed.)
 for US stocks: screening, market timing, buy/sell rules, portfolio management, a point-in-time backtester,
@@ -19,6 +19,8 @@ original book rules beat the index.
 | same 10 variants, survivorship-free data | 8.2 % | 1.5 % |
 | original book rules, survivorship-free data | 0.9 % | −0.8 % |
 | S&P 500 (SPY) | 14.9 % | 8.1 % |
+
+Survivorship-free results: Data: Sharadar via Nasdaq Data Link. Only aggregated results of my own analysis are shown.
 
 The full write-up with all figures is in **[docs/case_study/CASE_STUDY.md](docs/case_study/CASE_STUDY.md)**.
 
@@ -52,10 +54,10 @@ lets an LLM review the final candidates for these; the backtest never does (that
 - **Research hygiene:** every variant is logged, results are compared across four screening weekdays (noise level
   ±2.7 points a year), an untouched hold-out period, a diagnosis ladder to attribute differences to individual data
   components, and a full data reconciliation between both fundamental sources.
-- **Operations:** a job queue that runs backtests in parallel within memory limits on a small server, publishes
-  results to a separate repository and refuses anything but whitelisted commands; a read-only dashboard;
-  paper trading via Alpaca.
-- **About 400 unit tests** (`pytest`), all offline with synthetic data.
+- **Operations:** backtests ran on a small Linux server through a job queue that only accepts whitelisted commands;
+  a read-only dashboard (`terminal/`) and paper trading via Alpaca. The deployment scripts are not part of this
+  repository.
+- **More than 300 unit tests** (`pytest`), all offline with synthetic data.
 
 ```
 src/canslim/
@@ -66,7 +68,6 @@ src/canslim/
   data/        prices (Alpaca), SEC EDGAR, Sharadar import, local store
   pipeline/    screen, daily check, backtest runs, data reconciliation
 terminal/      read-only dashboard (Streamlit)
-deploy/        systemd units, job queue, publishing
 tools/         helper scripts, case-study figures
 ```
 
@@ -80,15 +81,18 @@ canslim screen --demo
 canslim backtest --demo
 ```
 
-Running against real data needs Alpaca (paper) keys and a SEC user agent in `.env`; see
-[`docs/OPERATIONS_de.md`](docs/OPERATIONS_de.md) (German).
+Running against real data needs Alpaca (paper) keys and a SEC user agent in `.env` (see
+[`.env.example`](.env.example)); the survivorship-free runs additionally need a Sharadar subscription.
 
-## How this was built
+## How this project was built
 
-Research questions, decisions and the interpretation of results are mine. Most of the code, tests and the
-automated research loop were written with Claude Code (Anthropic) under my direction. The project log (`docs/FAHRPLAN.md`,
-`BACKLOG.md`, `PROGRESS.md`, all German) records every variant and decision.
+Built with AI coding assistance (Claude Code). The research questions, the design decisions and the interpretation of the results are my own. I have reviewed all of the code and the results, and I can explain every part of them.
 
 ## Disclaimer
 
 Research project, not investment advice. Backtests are simulations; the results above show how easily they mislead.
+
+## License
+
+Code under the MIT licence ([LICENSE](LICENSE)). Market data belong to their providers and are not part of this
+repository.
