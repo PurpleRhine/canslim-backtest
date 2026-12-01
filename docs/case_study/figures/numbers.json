@@ -1,4 +1,60 @@
 {
+ "research_path": [
+  {
+   "run": "backtest_v1",
+   "label": "Book rules\n(all defaults)",
+   "cagr": 1.36,
+   "dd": -15.497861216817444,
+   "spy": 14.853943,
+   "invested": 6.565421952974415
+  },
+  {
+   "run": "v3a_watchlist",
+   "label": "Buy from the watchlist,\nbook protections off",
+   "cagr": 1.95,
+   "dd": -28.53461583637187,
+   "spy": 14.707481384277344,
+   "invested": 47.93565468450161
+  },
+  {
+   "run": "v3b_alle_maerkte",
+   "label": "+ buy in every\nmarket state",
+   "cagr": 7.12,
+   "dd": -44.68783075166481,
+   "spy": 14.640510559082031,
+   "invested": 89.34509466309122
+  },
+  {
+   "run": "v4L_lang",
+   "label": "+ 20 % stop, no profit\ntarget, ride winners",
+   "cagr": 13.17,
+   "dd": -52.57522471193046,
+   "spy": 14.640510559082031,
+   "invested": 93.81835444964169
+  },
+  {
+   "run": "v6_ohne_nachkauf",
+   "label": "+ no pyramiding\n(new baseline)",
+   "cagr": 13.49,
+   "dd": -37.028069615943515,
+   "spy": 14.773726463317871,
+   "invested": 91.30181450062061
+  },
+  {
+   "run": "v19b_di_do_b_winbear12",
+   "label": "+ ranking and bear-\nmarket stop (best run)",
+   "cagr": 19.18,
+   "dd": -39.60854331071454,
+   "spy": 14.83466625213623,
+   "invested": 86.97177665923576
+  },
+  {
+   "run": "baseline, 4 weekdays",
+   "min": 8.71,
+   "max": 15.03,
+   "mean": 12.3575
+  }
+ ],
  "overfitting": {
   "variants_alpaca": 17.512,
   "variants_short": 8.232000000000001,
@@ -6,8 +62,459 @@
   "book_short": 0.8725,
   "book_long": -0.7575,
   "spy_short": 14.905393600463867,
-  "spy_long": 8.09272575378418
+  "spy_long": 8.09272575378418,
+  "table": [
+   {
+    "variant": "v17_di_do_bear8",
+    "alpaca": 16.31,
+    "sharadar_2017_2025": 16.48,
+    "sharadar_1999_2026": 7.26
+   },
+   {
+    "variant": "v18_di_do_b_bear15",
+    "alpaca": 17.47,
+    "sharadar_2017_2025": 10.9,
+    "sharadar_1999_2026": 3.59
+   },
+   {
+    "variant": "v20_di_do_b_pos6",
+    "alpaca": 17.65,
+    "sharadar_2017_2025": 9.71,
+    "sharadar_1999_2026": 1.56
+   },
+   {
+    "variant": "v21_di_do_b_slip20",
+    "alpaca": 17.86,
+    "sharadar_2017_2025": 8.19,
+    "sharadar_1999_2026": 1.64
+   },
+   {
+    "variant": "v20_mo_do_b_pos6",
+    "alpaca": 17.74,
+    "sharadar_2017_2025": 8.0,
+    "sharadar_1999_2026": 1.2
+   },
+   {
+    "variant": "v21_mo_do_a_basis",
+    "alpaca": 18.63,
+    "sharadar_2017_2025": 6.85,
+    "sharadar_1999_2026": 0.82
+   },
+   {
+    "variant": "v19b_di_do_b_winbear12",
+    "alpaca": 19.18,
+    "sharadar_2017_2025": 6.31,
+    "sharadar_1999_2026": 1.17
+   },
+   {
+    "variant": "v19b_di_do_c_winbear20",
+    "alpaca": 16.31,
+    "sharadar_2017_2025": 5.99,
+    "sharadar_1999_2026": -4.58
+   },
+   {
+    "variant": "v19b_mo_do_b_winbear12",
+    "alpaca": 17.24,
+    "sharadar_2017_2025": 5.53,
+    "sharadar_1999_2026": 0.59
+   },
+   {
+    "variant": "v21_di_fr_a_basis",
+    "alpaca": 16.73,
+    "sharadar_2017_2025": 4.36,
+    "sharadar_1999_2026": null
+   }
+  ]
  },
+ "years_same_period": [
+  {
+   "year": 2017,
+   "alpaca": 13.8,
+   "sharadar": 37.2,
+   "spy": 14.9
+  },
+  {
+   "year": 2018,
+   "alpaca": -6.8,
+   "sharadar": -13.8,
+   "spy": -5.0
+  },
+  {
+   "year": 2019,
+   "alpaca": 25.9,
+   "sharadar": 11.2,
+   "spy": 31.1
+  },
+  {
+   "year": 2020,
+   "alpaca": 55.0,
+   "sharadar": 17.0,
+   "spy": 18.5
+  },
+  {
+   "year": 2021,
+   "alpaca": 33.3,
+   "sharadar": 6.7,
+   "spy": 28.6
+  },
+  {
+   "year": 2022,
+   "alpaca": -32.3,
+   "sharadar": -38.3,
+   "spy": -18.2
+  },
+  {
+   "year": 2023,
+   "alpaca": 38.5,
+   "sharadar": 24.4,
+   "spy": 26.2
+  },
+  {
+   "year": 2024,
+   "alpaca": 20.9,
+   "sharadar": 9.5,
+   "spy": 24.9
+  },
+  {
+   "year": 2025,
+   "alpaca": 45.3,
+   "sharadar": 23.0,
+   "spy": 17.4
+  }
+ ],
+ "long_runs": [
+  {
+   "run": "sh_l_01_v17_di_do_bear8",
+   "cagr": 7.25608529676296,
+   "max_dd": -74.26976614971367,
+   "sharpe": 0.4019248875677771,
+   "invested": 85.89970166274445,
+   "periods": {
+    "bis 2021": {
+     "cagr": 5.702745263140807,
+     "spy_cagr": 7.825863361358643
+    },
+    "ab 2022": {
+     "cagr": 15.037161545408463,
+     "spy_cagr": 9.233963012695312
+    }
+   }
+  },
+  {
+   "run": "sh_l_02_v18_di_do_b_bear15",
+   "cagr": 3.5948094004262465,
+   "max_dd": -83.22835869932416,
+   "sharpe": 0.2667196151243986,
+   "invested": 87.59853661948698,
+   "periods": {
+    "bis 2021": {
+     "cagr": 3.672177552582867,
+     "spy_cagr": 7.825863361358643
+    },
+    "ab 2022": {
+     "cagr": 3.3830659009549846,
+     "spy_cagr": 9.233963012695312
+    }
+   }
+  },
+  {
+   "run": "sh_l_03_v20_di_do_b_pos6",
+   "cagr": 1.5584901655544048,
+   "max_dd": -84.5453878970275,
+   "sharpe": 0.18193925227802285,
+   "invested": 73.86740187046213,
+   "periods": {
+    "bis 2021": {
+     "cagr": 2.6620794322644414,
+     "spy_cagr": 7.825863361358643
+    },
+    "ab 2022": {
+     "cagr": -3.0461350352074756,
+     "spy_cagr": 9.233963012695312
+    }
+   }
+  },
+  {
+   "run": "sh_l_04_v21_di_do_b_slip20",
+   "cagr": 1.6372240920774273,
+   "max_dd": -90.14128348885407,
+   "sharpe": 0.19264115388081127,
+   "invested": 84.24658967464558,
+   "periods": {
+    "bis 2021": {
+     "cagr": 1.7040301009795034,
+     "spy_cagr": 7.825863361358643
+    },
+    "ab 2022": {
+     "cagr": 1.8141288386497534,
+     "spy_cagr": 9.233963012695312
+    }
+   }
+  },
+  {
+   "run": "sh_l_05_v20_mo_do_b_pos6",
+   "cagr": 1.2029264452661614,
+   "max_dd": -88.2169293848165,
+   "sharpe": 0.16600206997492098,
+   "invested": 76.91285418429248,
+   "periods": {
+    "bis 2021": {
+     "cagr": 3.0869635994575706,
+     "spy_cagr": 7.825863361358643
+    },
+    "ab 2022": {
+     "cagr": -6.603839167920222,
+     "spy_cagr": 9.233963012695312
+    }
+   }
+  },
+  {
+   "run": "sh_l_06_v21_mo_do_a_basis",
+   "cagr": 0.8213273171668645,
+   "max_dd": -91.2503623400304,
+   "sharpe": 0.16138871561175117,
+   "invested": 86.5380903711885,
+   "periods": {
+    "bis 2021": {
+     "cagr": 0.27244785053139875,
+     "spy_cagr": 7.825863361358643
+    },
+    "ab 2022": {
+     "cagr": 3.6217613830264117,
+     "spy_cagr": 9.233963012695312
+    }
+   }
+  },
+  {
+   "run": "sh_l_07_v19b_di_do_b_winbear12",
+   "cagr": 1.168775104642683,
+   "max_dd": -92.82993409831475,
+   "sharpe": 0.17596823213642074,
+   "invested": 87.18010289803648,
+   "periods": {
+    "bis 2021": {
+     "cagr": 2.2183594400783546,
+     "spy_cagr": 7.825863361358643
+    },
+    "ab 2022": {
+     "cagr": -3.151809031096653,
+     "spy_cagr": 9.233963012695312
+    }
+   }
+  },
+  {
+   "run": "sh_l_08_v19b_di_do_c_winbear20",
+   "cagr": -4.578461645067899,
+   "max_dd": -95.88283986782177,
+   "sharpe": -0.047559751758661284,
+   "invested": 86.74848645634944,
+   "periods": {
+    "bis 2021": {
+     "cagr": -4.0976231244236665,
+     "spy_cagr": 7.825863361358643
+    },
+    "ab 2022": {
+     "cagr": -6.359465895138683,
+     "spy_cagr": 9.233963012695312
+    }
+   }
+  },
+  {
+   "run": "sh_l_09_v19b_mo_do_b_winbear12",
+   "cagr": 0.5899625242926199,
+   "max_dd": -90.00497381272943,
+   "sharpe": 0.15249948581303197,
+   "invested": 87.29925454265977,
+   "periods": {
+    "bis 2021": {
+     "cagr": 0.8485250060731753,
+     "spy_cagr": 7.825863361358643
+    },
+    "ab 2022": {
+     "cagr": -0.5540824119964705,
+     "spy_cagr": 9.233963012695312
+    }
+   }
+  },
+  {
+   "run": "sh_l_buch2_mo_do",
+   "cagr": 0.2559430126171769,
+   "max_dd": -43.6725109661993,
+   "sharpe": 0.07501129984565814,
+   "invested": 19.04652371569022,
+   "periods": {
+    "bis 2021": {
+     "cagr": 0.4141740122634907,
+     "spy_cagr": 7.825863361358643
+    },
+    "ab 2022": {
+     "cagr": 0.0016453402717608867,
+     "spy_cagr": 9.233963012695312
+    }
+   }
+  },
+  {
+   "run": "sh_l_buch2_di_fr",
+   "cagr": -0.38048637223543347,
+   "max_dd": -51.241063550508315,
+   "sharpe": 0.004688379332626297,
+   "invested": 19.70647002263295,
+   "periods": {
+    "bis 2021": {
+     "cagr": -0.7915173883335846,
+     "spy_cagr": 7.825863361358643
+    },
+    "ab 2022": {
+     "cagr": 2.1188733910281865,
+     "spy_cagr": 9.233963012695312
+    }
+   }
+  },
+  {
+   "run": "sh_l_buch2_di_do",
+   "cagr": -0.8773046098669912,
+   "max_dd": -45.45748055992026,
+   "sharpe": -0.05124991632616478,
+   "invested": 19.22014943868844,
+   "periods": {
+    "bis 2021": {
+     "cagr": -1.0319257563947026,
+     "spy_cagr": 7.825863361358643
+    },
+    "ab 2022": {
+     "cagr": 0.3945487768992173,
+     "spy_cagr": 9.233963012695312
+    }
+   }
+  },
+  {
+   "run": "sh_l_buch2_mo_mi",
+   "cagr": -2.029545822511103,
+   "max_dd": -53.82908181602622,
+   "sharpe": -0.20312900994340843,
+   "invested": 17.910326058396908,
+   "periods": {
+    "bis 2021": {
+     "cagr": -1.9463285132307218,
+     "spy_cagr": 7.825863361358643
+    },
+    "ab 2022": {
+     "cagr": -1.9489236569709134,
+     "spy_cagr": 9.233963012695312
+    }
+   }
+  },
+  {
+   "run": "SPY",
+   "cagr": 8.09272575378418,
+   "max_dd": -55.20158386230469,
+   "sharpe": 0.5020037358579409
+  }
+ ],
+ "portfolio_value_end": {
+  "S&P 500": 861643.5156805334,
+  "Best variant (v17_di_do_bear8)": 695638.6769488844,
+  "9 variants, mean": 202242.4076893544,
+  "Book rules, mean of 4 weekdays": 83061.2293087847
+ },
+ "phases": [
+  {
+   "phase": "1999",
+   "description": "dot-com boom (from March)",
+   "variants_mean": 131.25555555555556,
+   "variants_min": 98.30000000000001,
+   "variants_max": 162.5,
+   "variants_beating_spy": 9.0,
+   "n_variants": 9,
+   "best_variant": 98.30000000000001,
+   "book_mean": 7.599999999999999,
+   "spy": 14.700000000000003
+  },
+  {
+   "phase": "2000\u201302",
+   "description": "dot-com bust",
+   "variants_mean": -69.1489647111111,
+   "variants_min": -79.529704,
+   "variants_max": -55.1084104,
+   "variants_beating_spy": 0.0,
+   "n_variants": 9,
+   "best_variant": -58.438779399999994,
+   "book_mean": -35.452910025,
+   "spy": -37.5586336
+  },
+  {
+   "phase": "2003\u201307",
+   "description": "bull market",
+   "variants_mean": 19.143688902627375,
+   "variants_min": -20.475758012159982,
+   "variants_max": 77.41900399932801,
+   "variants_beating_spy": 0.0,
+   "n_variants": 9,
+   "best_variant": 77.41900399932801,
+   "book_mean": 43.748180311196734,
+   "spy": 81.01234894564155
+  },
+  {
+   "phase": "2008",
+   "description": "financial crisis",
+   "variants_mean": -45.62222222222223,
+   "variants_min": -61.4,
+   "variants_max": -32.9,
+   "variants_beating_spy": 1.0,
+   "n_variants": 9,
+   "best_variant": -32.9,
+   "book_mean": -7.749999999999996,
+   "spy": -36.8
+  },
+  {
+   "phase": "2009\u201319",
+   "description": "long bull market",
+   "variants_mean": 174.76851192119207,
+   "variants_min": 53.96126584946585,
+   "variants_max": 329.2199032078893,
+   "variants_beating_spy": 0.0,
+   "n_variants": 9,
+   "best_variant": 146.31289597780048,
+   "book_mean": -7.886968291214724,
+   "spy": 346.2831939122323
+  },
+  {
+   "phase": "2020\u201321",
+   "description": "COVID crash and rebound",
+   "variants_mean": 33.161833333333334,
+   "variants_min": 13.430600000000004,
+   "variants_max": 59.51179999999998,
+   "variants_beating_spy": 1.0,
+   "n_variants": 9,
+   "best_variant": 46.496,
+   "book_mean": -0.7010250000000051,
+   "spy": 52.38079999999998
+  },
+  {
+   "phase": "2022",
+   "description": "bear market",
+   "variants_mean": -32.266666666666666,
+   "variants_min": -40.7,
+   "variants_max": -19.899999999999995,
+   "variants_beating_spy": 0.0,
+   "n_variants": 9,
+   "best_variant": -33.00000000000001,
+   "book_mean": -16.425000000000004,
+   "spy": -18.199999999999996
+  },
+  {
+   "phase": "2023\u201326",
+   "description": "bull market (to November)",
+   "variants_mean": 54.95825033005556,
+   "variants_min": 5.243570431999989,
+   "variants_max": 193.266418688,
+   "variants_beating_spy": 1.0,
+   "n_variants": 9,
+   "best_variant": 193.266418688,
+   "book_mean": 17.749741690125,
+   "spy": 89.04815363940001
+  }
+ ],
  "watchlist": [
   {
    "stage": "RS rating \u2265 80",
@@ -62,5 +569,35 @@
   "trades": 256,
   "top10_share": 99.17599408727551,
   "hit": 52.34375
+ },
+ "market_signal": {
+  "2017_2025": {
+   "confirmed_uptrend": {
+    "days_pct": 26.27703635526921,
+    "spy_ann_pct": 45.429100036621094
+   },
+   "correction": {
+    "days_pct": 67.37229636447309,
+    "spy_ann_pct": 6.320321559906006
+   },
+   "uptrend_under_pressure": {
+    "days_pct": 6.350667280257709,
+    "spy_ann_pct": -1.648622751235962
+   }
+  },
+  "1999_2026": {
+   "confirmed_uptrend": {
+    "days_pct": 27.597588978185993,
+    "spy_ann_pct": 5.6482672691345215
+   },
+   "correction": {
+    "days_pct": 64.03559127439723,
+    "spy_ann_pct": 7.9566240310668945
+   },
+   "uptrend_under_pressure": {
+    "days_pct": 8.366819747416763,
+    "spy_ann_pct": 17.877601623535156
+   }
+  }
  }
 }
