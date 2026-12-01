@@ -40,7 +40,6 @@ def test_handle_collapsing_into_lower_half_is_not_a_handle():
 
 def test_base_window_gives_identical_base_on_long_history():
     import numpy as np
-    import pandas as pd
 
     from canslim.data.prices import SyntheticPriceProvider
     from canslim.screen import bases as B

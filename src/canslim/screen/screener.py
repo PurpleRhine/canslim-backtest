@@ -12,7 +12,7 @@ import pandas as pd
 
 from canslim.config import P
 from canslim.screen import bases as B
-from canslim.screen.fundamentals import FundamentalResult, evaluate_fundamentals
+from canslim.screen.fundamentals import FundamentalResult
 from canslim.screen.groups import GroupTable, group_checks
 from canslim.screen.ranking import is_buy_candidate, rank
 from canslim.screen.technicals import WEEK_COLS, week_label, weekly, weekly_upto
@@ -100,7 +100,6 @@ def screen_universe(as_of: pd.Timestamp, indicators: dict[str, pd.DataFrame], rs
     # als dict: Nachschlagen je Aktie viel schneller als Series.get (gleiche Werte, NaN bleibt NaN)
     last_rs = rs_row.iloc[-1] if len(rs_row) else pd.Series(dtype=float)
     rs_today = dict(zip(last_rs.index, last_rs.to_numpy()))       # numpy-Werte behalten (Spaltentyp wie zuvor)
-    bull = market_state != "correction"
 
     rs_min = L.get("rs_rating_min", 80)
     cutoff = Prepared.cutoff(as_of)

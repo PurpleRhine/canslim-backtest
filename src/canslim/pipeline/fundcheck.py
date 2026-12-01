@@ -903,7 +903,7 @@ def compare_fundamentals(start: str = "2017-03-14", end: str = "2025-10-31", scr
         raise SystemExit(f"{fpath} fehlt – erst '{sc.BUILD_HINT}'.")
     wd = _weekdays(screen_days)
     trading_days = pd.read_parquet(bars_dir / "SPY.parquet", columns=["close"]).index
-    dates = [d for d in trading_days if start_ts <= d <= end_ts and d.dayofweek in wd]
+    dates = [d for d in trading_days if start_ts <= d <= end_ts and d.day_of_week in wd]
     sf1 = SharadarFundamentals(fpath)
     edgar = _make_edgar()
     idx = set(config.P("implementation", "market", "index_symbols", default=["SPY", "QQQ", "DIA"]))

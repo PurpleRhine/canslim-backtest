@@ -15,4 +15,5 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -e ".[dev,terminal]"
+      - run: pip install ruff && ruff check src terminal tests tools
       - run: python -m pytest -q

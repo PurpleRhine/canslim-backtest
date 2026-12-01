@@ -9,7 +9,6 @@ für Sharadar-Läufe ausschließlich aggregierte Kennzahlen (stats.json, summary
 from __future__ import annotations
 
 import json
-import re
 import sys
 from pathlib import Path
 

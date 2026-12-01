@@ -71,6 +71,8 @@ terminal/      read-only dashboard (Streamlit)
 tools/         helper scripts, case-study figures
 ```
 
+A guided walk through the code, in the order I would explain it: [docs/CODE_TOUR.md](docs/CODE_TOUR.md).
+
 ## Quick start (no API keys, synthetic data)
 
 ```bash

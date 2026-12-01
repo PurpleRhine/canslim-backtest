@@ -193,7 +193,7 @@ def test_correction_sells_weakest_unprotected_positions_until_25_pct_cash():
                     "MID": _pos("MID", 150, 95.0)})
     ind = {s: _flat(100.0) for s in held}
     b = Broker(equity=100_000.0, cash=15_000, held=held)
-    ev = manage_day(pf, b, "correction", ind, None, today)
+    manage_day(pf, b, "correction", ind, None, today)
     sold = [o[1] for o in b.orders if o[0] == "sell" and o[3] == "D2_cash_quota"]
     assert sold == ["LOSE"]                                           # 15.000 + 20.000 = 35 % >= 25 %
     assert "WIN" not in pf.pending_sells

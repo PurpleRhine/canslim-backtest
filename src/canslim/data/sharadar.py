@@ -420,9 +420,11 @@ def _sf1_section(dest: Path) -> list[str]:
             days = (dk[ok] - ref[ok]).dt.days.to_numpy(dtype="int32")
             gaps.append(days)
             if col == "calendardate":
-                n_cal += int(ok.sum()); ge_cal += int((days >= 0).sum())
+                n_cal += int(ok.sum())
+                ge_cal += int((days >= 0).sum())
             else:
-                n_rep += int(ok.sum()); ge_rep += int((days >= 0).sum())
+                n_rep += int(ok.sum())
+                ge_rep += int((days >= 0).sum())
                 if "dimension" in b.columns:
                     dim = b.loc[ok, "dimension"]
                     dims_ok = dims_ok.add(dim.value_counts(), fill_value=0)

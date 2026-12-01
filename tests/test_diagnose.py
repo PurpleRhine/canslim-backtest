@@ -6,7 +6,7 @@ import re
 import numpy as np
 import pandas as pd
 
-from canslim.backtest.diagnose import aufnahmen, forward, save_diagnosis
+from canslim.backtest.diagnose import aufnahmen, forward
 from canslim.backtest.engine import BacktestConfig, run_backtest
 from canslim.backtest.report import build_report, save_backtest
 from canslim.data import store

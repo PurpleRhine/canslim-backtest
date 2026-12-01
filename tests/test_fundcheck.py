@@ -158,7 +158,7 @@ def sources(tmp_path):
 
 def _screen_dates():
     d = pd.bdate_range("2018-09-01", "2019-06-30")
-    return [x for x in d if x.dayofweek in (1, 3)]
+    return [x for x in d if x.day_of_week in (1, 3)]
 
 
 def _run(sources, trades=None):

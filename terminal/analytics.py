@@ -1060,7 +1060,7 @@ def iso_weeks(dates) -> pd.DataFrame:
         return pd.DataFrame(columns=["year", "week", "start", "end", "screens"])
     iso = d.isocalendar()
     df = pd.DataFrame({"year": iso["year"].to_numpy(), "week": iso["week"].to_numpy(),
-                       "start": (d - pd.to_timedelta(d.weekday, unit="D")).normalize()}, index=d)
+                       "start": (d - pd.to_timedelta(d.day_of_week, unit="D")).normalize()}, index=d)
     g = df.groupby(["year", "week"]).agg(start=("start", "first"), screens=("start", "size")).reset_index()
     g["end"] = g["start"] + pd.Timedelta(days=6)
     return g[["year", "week", "start", "end", "screens"]]
